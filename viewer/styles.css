@@ -7,15 +7,15 @@
 * {box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 [hidden] {display:none!important}
 body {margin:0;height:100dvh;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
-button,input,select,textarea {font:inherit;color:inherit;padding:.35rem .65rem;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0}
-button,summary,select {cursor:pointer}
-button {font-size:.9375rem;white-space:nowrap}
-button:hover,select:hover {background:var(--hover)}
-button.primary,button[aria-pressed=true] {color:var(--bg);background:var(--fg);border-color:var(--fg)}
-button:disabled {opacity:.55;cursor:default}
+body :is(button,input,select,textarea):not(.dil-root *) {font:inherit;color:inherit;padding:.35rem .65rem;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0}
+body :is(button,summary,select):not(.dil-root *) {cursor:pointer}
+body button:not(.dil-root *) {font-size:.9375rem;white-space:nowrap}
+body :is(button,select):not(.dil-root *):hover {background:var(--hover)}
+body button.primary:not(.dil-root *),body button[aria-pressed=true]:not(.dil-root *) {color:var(--bg);background:var(--fg);border-color:var(--fg)}
+body button:disabled:not(.dil-root *) {opacity:.55;cursor:default}
 :focus-visible {outline:2px solid var(--muted);outline-offset:-2px}
-a {color:inherit;text-underline-offset:.18em}
-input[type=checkbox] {width:1rem;height:1rem;margin:0;accent-color:var(--fg);cursor:pointer;flex:none}
+body a:not(.dil-root *) {color:inherit;text-underline-offset:.18em}
+body input[type=checkbox]:not(.dil-root *) {width:1rem;height:1rem;margin:0;accent-color:var(--fg);cursor:pointer;flex:none}
 .mast,.line,.bar,.seg,.message-head,.turn-head {display:flex;align-items:center;gap:8px}
 .mast,.bar {padding:11px 16px;border-bottom:1px solid var(--line)}
 .mast a {white-space:nowrap;font-size:.95rem;text-decoration:none;color:var(--muted);margin-right:6px}
@@ -81,14 +81,14 @@ mark {background:#ffe185;color:#222}
 .prose :is(h1,h2,h3,h4) {line-height:1.35;font-size:1.14em}
 .prose h1 {font-size:1.35em}
 .prose h2 {font-size:1.23em}
-pre {padding:12px 15px;border-radius:7px;border:1px solid var(--line);background:var(--panel);overflow:auto;line-height:1.5}
+body pre:not(.dil-root *) {padding:12px 15px;border-radius:7px;border:1px solid var(--line);background:var(--panel);overflow:auto;line-height:1.5}
 .wrap pre,pre.source {white-space:pre-wrap;overflow-wrap:anywhere}
-code,pre,textarea {font-family:ui-monospace,monospace;font-size:.92em}
+body :is(code,pre,textarea):not(.dil-root *) {font-family:ui-monospace,monospace;font-size:.92em}
 pre code {font-size:inherit}
 pre button {display:block;margin:0 0 5px auto}
-blockquote {margin-inline:0;padding-left:1em;border-left:3px solid var(--line);color:var(--muted)}
-table {display:block;overflow:auto;border-collapse:collapse}
-th,td {text-align:left;padding:.3em .55em;border:1px solid var(--line)}
+body blockquote:not(.dil-root *) {margin-inline:0;padding-left:1em;border-left:3px solid var(--line);color:var(--muted)}
+body table:not(.dil-root *) {display:block;overflow:auto;border-collapse:collapse}
+body :is(th,td):not(.dil-root *) {text-align:left;padding:.3em .55em;border:1px solid var(--line)}
 .attachment {margin:.6rem 0 0}
 .attachment img,.diagram {max-width:100%;max-height:65vh;object-fit:contain;display:block}
 .diagram {background:white;border-radius:6px;padding:12px;width:100%}
@@ -122,3 +122,13 @@ dialog label select,dialog label input:not([type=checkbox]) {margin-left:auto;ma
   #transcript {padding-top:6px}
 }
 @media(max-height:460px) and (max-width:680px) {body {min-height:490px}}
+.artifact-preview {margin:10px 0 4px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);font-family:system-ui,sans-serif}
+.artifact-bar {display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--panel);font-size:.86rem;font-weight:600;color:var(--muted)}
+.artifact-bar .artifact-note {font-weight:400;flex:1}
+.artifact-bar button {font-size:.82rem;padding:2px 8px}
+.artifact-stage {padding:16px 18px;max-height:min(78vh,820px);overflow:auto;resize:vertical;min-height:120px;background:var(--bg)}
+.artifact-stage .dil-root {margin:0 auto;max-width:960px}
+.artifact-status {margin:0;padding:16px 18px;color:var(--muted);font:14px/1.5 system-ui,sans-serif}
+.artifact-notice {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:.9rem;color:var(--muted)}
+.artifact-notice button {font-size:.82rem;padding:2px 8px}
+@media(max-width:680px) {.artifact-stage {padding:12px;max-height:70vh}}
