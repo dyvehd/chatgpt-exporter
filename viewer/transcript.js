@@ -9,7 +9,8 @@ export function source(node) {
 
 export function readable(node) {
   const refs = node.message.metadata?.content_references;
-  const text = source(node);
+  const fallback = node.message.author?.role==='assistant' && node.message.metadata?.model_dil_v2?.fallbackMarkdown;
+  const text = (typeof fallback==='string' && fallback.trim()) || source(node);
   if (!Array.isArray(refs) || !text.includes('\ue200')) return text;
   const byMarker = new Map(refs.map(r=>[r.matched_text,r]));
   return text.replace(/\ue200[^\ue201]*\ue201/g,marker=>{
@@ -60,7 +61,8 @@ export function markdown(data,groups,options) {
       const label = fill(options.header,{name,role,time,n:index+1,id,chat:chat.title});
       const parts = [];
       if (label && !filesOnly) parts.push((level?'#'.repeat(level)+' ':'')+label);
-      let body = filesOnly ? '' : node.visible ? readable(node) : source(node);
+      const original = options.original && node.visible && role==='assistant' && m.metadata?.model_dil_v2;
+      let body = filesOnly ? '' : node.visible && !original ? readable(node) : source(node);
       if (!node.visible && !filesOnly) {
         const fence = '`'.repeat(Math.max(3,...Array.from(body.matchAll(/`+/g),r=>r[0].length+1)));
         body = fence+'json\n'+body+'\n'+fence;

@@ -82,6 +82,30 @@ test('search pages have stable boundaries, including chats with no graph',t=>{
   assert.equal(s.search({query:'result',order:'title'}).items[2].id,'result-10');
 });
 
+test('search upgrades raw DIL documents and follows fallback Markdown on sync',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'tree-search-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'archive.sqlite');
+  const s=createStore(file);
+  const plan=s.catalog({identity,items:[item('chat')]});
+  const g=graph('chat',{text:'InternalProgram'});
+  put(s,plan,g);
+  s.close();
+  const db=new DatabaseSync(file);
+  const saved=JSON.parse(db.prepare('SELECT graph FROM chats').get().graph);
+  saved.mapping.answer.message.metadata.model_dil_v2={fallbackMarkdown:'Readable chart'};
+  db.prepare('UPDATE chats SET graph=?').run(JSON.stringify(saved));
+  db.exec('PRAGMA user_version=0');
+  db.close();
+  const upgraded=createStore(file);t.after(()=>upgraded.close());
+  assert.equal(upgraded.search({query:'internalprogram'}).total,0);
+  assert.equal(upgraded.search({query:'readable'}).items[0].node,'answer');
+  g.mapping.answer.message.metadata.model_dil_v2={fallbackMarkdown:'New graph'};
+  put(upgraded,plan,g);
+  assert.equal(upgraded.search({query:'readable'}).total,0);
+  assert.equal(upgraded.search({query:'new graph'}).items[0].node,'answer');
+});
+
 test('ISO catalog dates detect drift; sort actual messages across retries ahead of catalog-only dates',t=>{
   const s=createStore(':memory:');t.after(()=>s.close());
   const created='2026-12-01T00:00:00Z', updated='2026-12-14T12:00:14.765917Z';
@@ -193,7 +217,7 @@ test('ZIP contains both branch types and includes cached bytes only once per fil
   assert.equal(projection.turns.filter(x=>x.marks.some(m=>m.kind==='version')).length,2);
   assert.equal(projection.turns.filter(x=>x.marks.some(m=>m.kind==='chat')).length,1);
   const zip=unzipSync(renderZIP(tree,id=>s.asset(p.scope,id)));
-  assert.deepEqual(Object.keys(zip).sort(),['attachments/file_test','tree.html','tree.json']);
+  assert.deepEqual(Object.keys(zip).sort(),['attachments/file_test','dil-LICENSE.txt','tree.html','tree.json']);
   assert.equal(strFromU8(zip['attachments/file_test']),'file payload');
   const parsed=JSON.parse(strFromU8(zip['tree.json']));
   assert.ok(parsed.conversations.chat.mapping.retry);

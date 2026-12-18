@@ -12,13 +12,12 @@ import { el, esc, applyCommon } from '../dom.js';
 
 const PALETTE = ['var(--dil-chart-1)', 'var(--dil-chart-2)', 'var(--dil-chart-3)', 'var(--dil-chart-4)', 'var(--dil-chart-5)'];
 
+const numbers = new Intl.NumberFormat(undefined, {maximumFractionDigits:2});
+const compact = new Intl.NumberFormat(undefined, {notation:'compact',maximumFractionDigits:1});
 function fmtNumber(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return String(v ?? '');
-  const abs = Math.abs(n);
-  if (abs >= 1e8) return (n / 1e8).toFixed(1).replace(/\.0$/, '') + '亿';
-  if (abs >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, '') + '万';
-  return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return (Math.abs(n) >= 10000 ? compact : numbers).format(n);
 }
 
 function fmtValue(v, s) {
@@ -33,7 +32,8 @@ function niceTicks(lo, hi) {
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || raw;
   const start = Math.floor(lo / step) * step;
   const ticks = [];
-  for (let t = start; t <= hi + step * 1e-9; t += step) ticks.push(+t.toFixed(10));
+  if (!Number.isFinite(start) || !Number.isFinite(step) || step <= 0) throw Error('Invalid chart range');
+  for (let t = start; ticks.length < 12 && t <= hi + step * 1e-9; t += step) ticks.push(+t.toFixed(10));
   if (ticks[ticks.length - 1] < hi) ticks.push(ticks[ticks.length - 1] + step);
   return ticks;
 }
@@ -41,6 +41,7 @@ function niceTicks(lo, hi) {
 function model(p) {
   const rows = Array.isArray(p.data) ? p.data : [];
   const series = Array.isArray(p.series) && p.series.length ? p.series : [{ dataKey: 'value', type: p.type || 'bar' }];
+  if (rows.length * series.length > 10000 || series.length > 128) throw Error('Chart too large');
   let xKey = p.xAxis && typeof p.xAxis === 'object' ? p.xAxis.dataKey : typeof p.xAxis === 'string' ? p.xAxis : null;
   if (!xKey) xKey = rows[0] && rows[0].label != null ? 'label' : 'name';
   return { rows, series, xKey };
@@ -112,6 +113,7 @@ function cartesian(p, width) {
 
 function pie(p) {
   const rows = Array.isArray(p.data) ? p.data : [];
+  if (rows.length > 10000) throw Error('Chart too large');
   const vKey = (Array.isArray(p.series) && p.series[0]?.dataKey) || 'value';
   const nKey = typeof p.xAxis === 'string' ? p.xAxis : rows[0] && rows[0].label != null ? 'label' : 'name';
   const items = rows.map((r) => ({ label: r[nKey] ?? r.label, value: Math.max(0, Number(r[vKey]) || 0) }));

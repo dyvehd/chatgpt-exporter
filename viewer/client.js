@@ -8,7 +8,7 @@ const $ = id=>document.getElementById(id);
 const data = JSON.parse($('turn-data').textContent);
 const root = document.documentElement;
 const title = data.chats[data.root].title;
-document.title = $('tree-title').textContent = title;
+document.title = $('tree-title').title = $('tree-title').textContent = title;
 const {make,ordered,rowUI,routesAt,routes,mark,attachment} = graphView(data,{choose,pick,hover});
 const picked = new Map();
 const positions = new Map(ordered.map((t,i)=>[t.id,i]));
@@ -56,17 +56,32 @@ $('theme').onclick=()=>{
 };
 const appearance=$('appearance'),format=$('format');
 restore(appearance); restore(format);
+const widthValue=$('width-value');
 let reading;
+function restoreCustomWidth() {
+  widthValue.value=reading.customWidth;
+  appearance.elements.widthUnit.value=reading.widthUnit;
+}
 function applyReading() {
-  reading=values(appearance);
+  const custom=appearance.elements.width.value==='custom';
+  if (!custom && reading) restoreCustomWidth();
+  $('custom-width').hidden=widthValue.disabled=!custom;
+  widthValue.max=appearance.elements.widthUnit.value==='%'?'100':'';
+  const next=values(appearance);
+  if (!widthValue.validity.valid) {
+    next.customWidth=reading.customWidth;
+    next.widthUnit=reading.widthUnit;
+  }
+  reading=next;
   root.style.setProperty('--font',reading.font);
-  root.style.setProperty('--measure',reading.width);
+  root.style.setProperty('--measure',custom?Number(reading.customWidth)+reading.widthUnit:reading.width);
   root.style.setProperty('--size',reading.size+'px');
   root.classList.toggle('wrap',reading.wrap);
 }
 applyReading();
 $('settings').onclick=()=>$('reading').showModal();
-appearance.onchange=()=>{
+$('reading').onclose=restoreCustomWidth;
+appearance.oninput=()=>{
   const raw=reading.raw;
   applyReading();
   store(appearance.id,JSON.stringify(reading));
@@ -103,6 +118,20 @@ split.onkeydown=e=>{
 };
 
 let hoverTimer;
+const treeToggle=$('toggle-tree'), treePane=$('tree-pane');
+function showTree(show) {
+  treePane.hidden=split.hidden=!show;
+  treeToggle.setAttribute('aria-expanded',String(show));
+  treeToggle.title=show?'Hide tree':'Show tree';
+  treeToggle.setAttribute('aria-label',treeToggle.title);
+  if (!show) hover(null);
+  else if (current && !$('tree').hidden) rowUI.get(current.step.turn).button.scrollIntoView({block:'nearest'});
+}
+treeToggle.onclick=()=>{
+  showTree(treePane.hidden);
+  store('tree-hidden',String(treePane.hidden));
+};
+showTree(load('tree-hidden')!=='true');
 function hover(id,button) {
   const box=$('hover');
   clearTimeout(hoverTimer);
@@ -151,10 +180,35 @@ function action(label,fn) {
   button.onclick=fn;
   return button;
 }
-let previews=[];
+// The worker can propose an action, never execute one. Show the exact payload
+// in reader-owned UI and require a separate click, even for a trusted event.
+function approveAction({name,value}) {
+  if (document.querySelector('dialog[open]') || typeof value!=='string') return;
+  const dialog=$('artifact-action'), confirm=$('approve');
+  if (name==='newTurn') return notify('Starting ChatGPT turns is unavailable in this preview.');
+  if (name==='openUrl') {
+    let url;
+    try { url=new URL(value); } catch { return; }
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
+    value=url.href;
+  } else if (name!=='copy') return;
+  $('action-title').textContent=name==='copy'?'Copy this artifact text?':'Open this external link?';
+  $('action-value').textContent=value;
+  confirm.textContent=name==='copy'?'Copy':'Open link';
+  confirm.onclick=e=>{
+    if (!e.isTrusted) return;
+    dialog.close();
+    if (name==='copy') copy(value);
+    else window.open(value,'_blank','noopener,noreferrer');
+  };
+  dialog.onclose=()=>{confirm.onclick=null;$('action-value').textContent='';};
+  dialog.showModal();
+}
+const previews=new Set();
 function cleanupPreviews() {
+  $('artifact-action').close();
   for (const preview of previews) preview.destroy();
-  previews=[];
+  previews.clear();
 }
 function record(n,files) {
   const m=n.message, role=m.author?.role??'record';
@@ -174,73 +228,49 @@ function record(n,files) {
     const artifact=artifactOf(n);
     const head=make('header',null,'message-head');
     const body=make('div',null,'prose');
-    const text=artifact?.fallbackMarkdown.trim() || readable(n);
+    const text=readable(n);
     body.append(renderText(text,copy));
     const original=make('pre',null,'source');
     original.hidden=true;
-    let previewPanel, previewStage, previewStatus, retry, notice, previewToggle, previewOn=true, showingSource=false, controller, attempt=0;
+    let previewPanel, previewStage, notice, previewToggle, previewOn=Boolean(artifact), showingSource=false, controller;
     const syncView=()=>{
       body.hidden=showingSource || (previewOn && Boolean(previewPanel));
       original.hidden=!showingSource;
-      if (previewPanel) previewPanel.hidden=showingSource || !previewOn;
-      if (previewToggle) previewToggle.setAttribute('aria-pressed',String(previewOn && !showingSource));
+      if (!previewPanel) return;
+      previewPanel.hidden=showingSource || !previewOn;
+      previewToggle.setAttribute('aria-pressed',String(!previewPanel.hidden));
+      notice.hidden=showingSource || previewOn || !notice.textContent;
+      controller?.setEnabled(!previewPanel.hidden);
     };
     const setSource=show=>{
+      if (show) original.textContent=source(n);
+      messageCopy.textContent=show?'Copy source':'Copy message';
       showingSource=show;
       syncView();
       toggle.setAttribute('aria-pressed',String(show));
       toggle.textContent=show?'Rendered':'Source';
     };
     const startPreview=()=>{
-      if (!previewStage) return;
-      const token=++attempt;
-      controller?.destroy();
-      controller=null;
-      previewStage.replaceChildren();
-      if (previewStatus) { previewStatus.hidden=false; previewStatus.textContent='Loading artifact preview…'; }
-      if (retry) retry.hidden=true;
-      if (notice) notice.hidden=true;
+      notice.textContent='';
       controller=createDilPreview({
-        container:previewStage, artifact,
-        onReady:()=>{ previewStatus.hidden=true; },
-        onAction:(name,payload)=>{
-          if (name==='copy') copy(String(payload.text??''));
-          else if (name==='openUrl') {
-            let url;
-            try { url=new URL(String(payload.url??'')); } catch { url=null; }
-            if (url && /^https?:$/.test(url.protocol)) {
-              if (!window.open(url.href,'_blank','noopener,noreferrer')) notify('The browser blocked that link. Open it from the chat instead.');
-            }
-          } else if (name==='newTurn') notify('Starting a new ChatGPT turn is not available in this preview.');
-        },
-        onError:error=>{
-          if (token!==attempt) return;
+        container:previewStage,artifact,message:m,onAction:approveAction,
+        onError:reason=>{
+          previews.delete(controller);
           controller=null;
-          previewStage.replaceChildren();
-          previewStatus.hidden=false;
-          previewStatus.textContent='Artifact preview unavailable: '+(error?.message||String(error));
-          if (retry) retry.hidden=false;
-          if (notice) { notice.hidden=false; notice.firstChild.textContent='Artifact preview unavailable. Showing fallback text. '; }
+          notice.textContent=`Preview unavailable: ${reason}. Showing text. Select Preview to retry.`;
           previewOn=false;
           syncView();
         }
       });
-      if (controller) previews.push(controller);
+      previews.add(controller);
     };
     const toggle=action('Source',()=>setSource(!showingSource));
-    const messageCopy=action('Copy message',()=>copy(source(n)||n.files.map(id=>data.files[id].name).join('\n')));
+    const messageCopy=action('Copy message',()=>copy((showingSource?source(n):text)||n.files.map(id=>data.files[id].name).join('\n')));
     if (artifact) {
       previewToggle=action('Preview',()=>{
-        if (showingSource) {
-          showingSource=false;
-          toggle.setAttribute('aria-pressed','false');
-          toggle.textContent='Source';
-          previewOn=true;
-        } else {
-          previewOn=!previewOn;
-        }
+        previewOn=showingSource || !previewOn;
         if (previewOn && !controller) startPreview();
-        syncView();
+        setSource(false);
       });
       previewToggle.title='Toggle the interactive artifact preview';
       previewToggle.setAttribute('aria-pressed','true');
@@ -248,32 +278,15 @@ function record(n,files) {
       previewPanel=make('div',null,'artifact-preview');
       const bar=make('div',null,'artifact-bar');
       bar.append(make('span','Artifact preview','artifact-title'),make('span','Sandboxed · interactive','muted artifact-note'));
-      retry=action('Retry',()=>{
-        if (notice) notice.hidden=true;
-        if (!previewOn) { previewOn=true; previewToggle.setAttribute('aria-pressed','true'); }
-        startPreview();
-        syncView();
-      });
-      retry.hidden=true;
-      bar.append(retry);
-      previewStage=make('div',null,'artifact-stage');
-      previewStatus=make('p','Loading artifact preview…','artifact-status');
-      previewPanel.append(bar,previewStage,previewStatus);
       notice=make('p',null,'warn artifact-notice');
-      notice.append('Artifact preview unavailable. Showing fallback text. ',action('Try preview',()=>{
-        notice.hidden=true;
-        previewOn=true;
-        previewToggle.setAttribute('aria-pressed','true');
-        if (!controller) startPreview();
-        syncView();
-      }));
+      previewStage=make('div',null,'artifact-stage');
+      previewPanel.append(bar,previewStage);
       notice.hidden=true;
       article.append(head,notice,previewPanel,body,original);
       startPreview();
       syncView();
       article.showText=()=>{
         previewOn=false;
-        if (previewToggle) previewToggle.setAttribute('aria-pressed','false');
         syncView();
       };
     } else {
@@ -413,8 +426,10 @@ searchBox.oninput=search;
 searchBox.onkeydown=e=>{if (e.key==='Enter') $('results').querySelector('button')?.click();};
 document.addEventListener('keydown',e=>{
   if (document.querySelector('dialog[open]')) return;
-  if (((e.ctrlKey||e.metaKey) && e.key==='f') || (e.key==='/' && e.target!==searchBox)) {
-    e.preventDefault();searchBox.focus();searchBox.select();
+  if (((e.ctrlKey||e.metaKey) && e.key==='f') || (e.key==='/' && !e.target.closest('input,textarea,select,[contenteditable]'))) {
+    e.preventDefault();
+    if (treePane.hidden) treeToggle.click();
+    searchBox.focus();searchBox.select();
   } else if (e.key==='Escape' && searchBox.value) {searchBox.value='';search();}
 });
 
@@ -494,5 +509,4 @@ $('download').onclick=()=>{
   link.download=title.replace(/[^\p{L}\p{N} ._-]/gu,'-').slice(0,100)+'-'+$('range').value+'.md';
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
-window.addEventListener('pagehide',cleanupPreviews);
 openFromHash();

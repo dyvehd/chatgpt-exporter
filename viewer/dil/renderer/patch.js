@@ -48,6 +48,7 @@ export function createPatcher(factories, ctx, svgFactories = {}) {
     const handle = factory ? factory(withTag, ctx) : createHostComponent(tag, withTag, ctx);
     handle.node.setAttribute('data-d-component', tag);
     handle.tag = tag;
+    handle.resolutionId = props.__resolutionId;
     return handle;
   }
 
@@ -67,12 +68,13 @@ export function createPatcher(factories, ctx, svgFactories = {}) {
       if (!fnId) continue;
 
       const listener = (ev) => {
+        if (handle.node.getAttribute('aria-disabled') === 'true') return;
         if (type === 'submit') ev.preventDefault();
         // the handler lives in the sandbox, so the *value* travels with the event:
         // `setChannel` must be called as `setChannel(newValue)`
         const value = handle.readValue ? handle.readValue(ev) : ev.target && 'value' in ev.target ? ev.target.value : undefined;
         if (handle.readValue && value === undefined && type === 'click' && prop === 'onChange') return; // click between segments
-        ctx.onEvent(fnId, [value], { type: ev.type, value });
+        ctx.onEvent(fnId, [value], { type: ev.type, trusted: ev.isTrusted });
       };
       handle.node.addEventListener(type, listener);
       bound[prop] = { fnId, type, listener };
@@ -97,7 +99,8 @@ export function createPatcher(factories, ctx, svgFactories = {}) {
   }
 
   function sameShape(rec, entry) {
-    return isText(entry) ? rec.text : !rec.text && rec.handle.tag === entry.t;
+    return isText(entry) ? rec.text : !rec.text && rec.handle.tag === entry.t &&
+      rec.handle.resolutionId === entry.p?.__resolutionId;
   }
 
   function patchChildren(container, records, entries) {

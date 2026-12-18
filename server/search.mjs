@@ -1,4 +1,5 @@
 import { visible } from '../messages.mjs';
+import { readable } from '../viewer/transcript.js';
 
 // One document per title or visible message, so a hit identifies a specific
 // version of a turn. The external-content table also indexes graph replacements.
@@ -47,6 +48,8 @@ const pageSize=50;
 
 export function createSearch(db,transaction) {
   const install=!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='chat_fts'").get();
+  // Version 1 indexes the same readable Markdown as the viewer, not DIL source.
+  const rebuild=install || db.prepare('PRAGMA user_version').get().user_version<1;
   const initialize=()=>{
     if (install) db.exec(schema);
     const remove=db.prepare('DELETE FROM search_docs WHERE scope=? AND chat=? AND node IS NOT NULL');
@@ -54,22 +57,24 @@ export function createSearch(db,transaction) {
     function index(scope,chat,mapping) {
       for (const node in mapping) {
         const {message}=mapping[node];
-        if (!visible(message) || !Array.isArray(message.content.parts)) continue;
-        const text=message.content.parts.filter(p=>typeof p==='string').join('\n\n');
+        if (!visible(message)) continue;
+        const text=readable({message,visible:true});
         if (text.trim()) insert.run(scope,chat,node,text);
       }
     }
-    if (install) {
+    if (rebuild) {
+      if (!install) db.exec('DELETE FROM search_docs WHERE node IS NOT NULL');
       for (const row of db.prepare('SELECT scope,id,graph FROM chats WHERE graph IS NOT NULL').iterate()) {
         index(row.scope,row.id,JSON.parse(row.graph).mapping);
       }
+      db.exec('PRAGMA user_version=1');
     }
     return (scope,chat,mapping)=>{
       remove.run(scope,chat);
       index(scope,chat,mapping);
     };
   };
-  const replace=install?transaction(initialize):initialize();
+  const replace=rebuild?transaction(initialize):initialize();
 
   function search({query,scope=null,archived=false,order='relevance',offset=0}) {
     const match=expression(query.trim().normalize('NFC'));

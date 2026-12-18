@@ -6,6 +6,7 @@ import { project } from './model.mjs';
 import { hasArtifact } from './artifact.mjs';
 import { buildDilFrame } from './dil/frame.mjs';
 
+const license=readFileSync(new URL('./dil/LICENSE',import.meta.url),'utf8');
 const css=readFileSync(new URL('./styles.css',import.meta.url),'utf8')+'\n'+
   readFileSync(new URL('./dil/dil.css',import.meta.url),'utf8');
 const template=readFileSync(new URL('./template.html',import.meta.url),'utf8').replace('/*STYLES*/',()=>css);
@@ -34,14 +35,14 @@ export function renderHTML(tree, asset, scope) {
   const frame=artifacts?'<script type="application/json" id="dil-frame">'+payload(buildDilFrame())+'</script>':'';
   const inline='<script type="application/json" id="turn-data">'+json+'</script>'+frame+blocks.join('')+
     '<script type="text/plain" id="tokenizer">'+tokenizer+'</script><script>'+script+'\n</script>';
-  const csp=artifacts
-    ? "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data: https://images.openai.com https://*.oaiusercontent.com; worker-src blob: data:; frame-src 'self' blob: data:; base-uri 'none'; form-action 'none'"
-    : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'";
+  const csp="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'"+
+    (artifacts?"; frame-src 'self'":'');
   const library = scope ? `<a href="/?scope=${encodeURIComponent(scope)}&amp;chat=${encodeURIComponent(tree.rootConversationId)}">← Library</a>` : '';
-  return template.replace('<!--CSP-->',csp).replace('<!--LIBRARY-->',library).replace('<!--EXPORT-->',()=>inline);
+  return template.replace('<!--CSP-->',csp).replace('<!--LIBRARY-->',library)
+    .replace('<!--EXPORT-->',()=>`<!-- DIL renderer\n${license}-->\n${inline}`);
 }
 export function renderZIP(tree, asset) {
-  const paths = { 'tree.json':strToU8(JSON.stringify(tree)+'\n') };
+  const paths = { 'tree.json':strToU8(JSON.stringify(tree)+'\n'), 'dil-LICENSE.txt':strToU8(license) };
   for (const [id,info] of Object.entries(tree.attachments)) if (info.archivePath) {
     const row=asset(id);
     if (!row?.bytes?.length) throw Error('Indexed attachment bytes are missing');

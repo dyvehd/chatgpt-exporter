@@ -1,0 +1,353 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test, before, after } from 'node:test';
+import { chromium } from 'playwright-core';
+import { unzipSync } from 'fflate';
+import { createStore } from '../server/store.mjs';
+import { createManager } from '../server/http.mjs';
+import { countTokens } from 'gpt-tokenizer/encoding/o200k_base';
+
+const controls = `
+  GenUI.copy('unsolicited'); GenUI.openUrl('https://example.invalid/');
+  DIL.render(__dil.jsx(() => {
+    const [n, set] = DIL.useState(0, {key:'count'});
+    const [extra, add] = DIL.useState(0);
+    return __dil.jsx('box', {gap:2},
+      __dil.jsx('text',{size:'md'},'Forecast'),
+      __dil.jsx('table',null,__dil.jsx('table-row',null,__dil.jsx('table-cell',null,'Table body'))),
+      __dil.jsx('button',{onClick:()=>{set(n+1);add(extra+1)}},'Count '+n+'/'+extra),
+      __dil.jsx('pressable',{disabled:true,onClick:()=>set(99)},'Disabled'),
+      __dil.jsx(Link,{__resolutionId:n===4?'one':'two'}),
+      __dil.jsx('button',{onClick:()=>GenUI.copy('Approved text')},'Request copy'),
+      __dil.jsx('button',{onClick:()=>GenUI.openUrl(DIL.useConstants().report)},'Request link'),
+      __dil.jsx('image',{src:'https://images.openai.com/blocked.png',alt:'Offline'}),
+      __dil.jsx('chart',{data:[{label:'views',value:20000}]})
+    );
+  }));`;
+const scenarios = {
+  controls, empty:'DIL.render(null);', big:`DIL.render('x'.repeat(1100000));`,
+  burst:`DIL.render(__dil.jsx(()=>{const [n,set]=DIL.useState(0);DIL.useEffect(()=>{if(n<500)set(n+1)},[n]);return String(n)}));`,
+  stalled:`DIL.render('Initial content'); DIL.useEffect(()=>self.close(),[]);`,
+  network:`DIL.render(__dil.jsx(()=>{const [s,set]=DIL.useState('Checking');
+    DIL.useEffect(()=>{fetch('https://example.invalid/check').then(()=>set('Connected'),()=>set('Blocked'))},[]);
+    return s+' '+self.origin+' '+typeof document;
+  }));`,
+  tall:`DIL.render(Array.from({length:80},(_,i)=>__dil.jsx('text',null,'Paragraph '+i)));`,
+  long:`DIL.render(__dil.jsx(()=>{const [n,set]=DIL.useState(0);return __dil.jsx('button',{onClick:()=>set(n+1)},'Value '+n)}));`
+};
+const link = title=>({componentName:'Link',status:'resolved',state:{title,url:`https://example.invalid/${title}`}});
+const metadata = code=>({view_state:{root:{count:4}},model_dil_v2:{code,constants:{report},fallbackMarkdown:'Readable forecast',
+  appData:{opGenui:{componentResults:{one:link('First'),two:link('Second')}}}}});
+const store=createStore(':memory:');
+const server=createManager(store,'local-test');
+let browser, report, path;
+before(async()=>{
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const base='http://127.0.0.1:'+server.address().port;
+  // A real, different origin on loopback so the approved popup needs no Internet.
+  report=`http://localhost:${server.address().port}/?report=approved`;
+  const items=Object.keys(scenarios).map(id=>({id,title:id}));
+  const plan=store.catalog({identity:{account:'local',workspace:'demo'},items});
+  for (const {id} of items) {
+    const mapping={};
+    let last=null;
+    function append(key,role,text,meta={}) {
+      mapping[key]={id:key,parent:last,children:[],message:{id:key,author:{role},metadata:meta,content:{content_type:'text',parts:[text]}}};
+      if (last) mapping[last].children.push(key);
+      last=key;
+    }
+    for(let i=0;i<(id==='long'?18:1);i++) {
+      append('q'+i,'user','Prompt '+i);
+      append('a'+i,'assistant','{@body originalProgram}',metadata(scenarios[id]));
+    }
+    if (id==='controls') {
+      for (let i=1;i<=4;i++) {
+        last='a0';
+        append('alt'+i,'user','Long branch prompt for checking space between the tree and the selection checkbox '+i);
+        append('reply'+i,'assistant','Alternate reply');
+      }
+      last='a0';
+    }
+    store.saveGraph({...plan,graph:{id,title:id,mapping,current_node:last}});
+  }
+  path=base+'/view/'+plan.scope+'/';
+  browser=await chromium.launch(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:'chrome'});
+});
+after(async()=>{await browser?.close();server.close();store.close();});
+
+async function open(t, url, height=900) {
+  const page=await browser.newPage({viewport:{width:1250,height},locale:'en-US'});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(6000);
+  const requests=[];
+  await page.context().route('https://**',route=>{
+    requests.push(route.request().url());
+    return route.fulfill({contentType:'text/html',body:'external',headers:{'Access-Control-Allow-Origin':'*'}});
+  });
+  await page.goto(url);
+  return {page,requests};
+}
+const button=(page,name)=>page.getByRole('button',{name,exact:true});
+
+test('opaque worker cannot reach network or DOM; the reader disallows dynamic evaluation',async t=>{
+  const {page,requests}=await open(t,path+'network');
+  await page.getByText('Blocked null undefined',{exact:true}).waitFor();
+  assert.deepEqual(requests,[]);
+  assert.equal(await page.locator('iframe').evaluate(frame=>frame.contentDocument),null);
+  // Ordinary DevTools evaluation bypasses the page's eval restriction.
+  const session=await page.context().newCDPSession(page);
+  const {exceptionDetails}=await session.send('Runtime.evaluate',{
+    expression:`new Function('return 1')`,allowUnsafeEvalBlockedByCSP:false
+  });
+  assert.equal(exceptionDetails?.exception?.className,'EvalError');
+});
+
+test('host actions need approval, disabled pressables cannot fire and changed links resolve again',async t=>{
+  const {page,requests}=await open(t,path+'controls');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await button(page,'Count 4/0').waitFor();
+  assert.equal(await page.locator('#artifact-action').isVisible(),false);
+  assert.deepEqual(requests,[]);
+  assert.equal(await page.locator('.dil-link').getAttribute('href'),'https://example.invalid/First');
+  assert.match(await page.locator('.dil-chart').textContent(),/20K/);
+  // aria-disabled alone stops Playwright's actionability check, not pointer events.
+  await page.locator('.dil-pressable').click({force:true});
+  await page.locator('.dil-pressable').press('Enter');
+  await button(page,'Count 4/0').click();
+  await button(page,'Count 5/1').waitFor();
+  assert.equal(await page.locator('.dil-link').getAttribute('href'),'https://example.invalid/Second');
+  await button(page,'Request copy').click();
+  await page.locator('#artifact-action[open]').waitFor();
+  assert.equal(await page.locator('#action-value').textContent(),'Approved text');
+  await button(page,'Cancel').click();
+  const clipboard=()=>page.evaluate(()=>navigator.clipboard.readText());
+  assert.notEqual(await clipboard(),'Approved text');
+  await button(page,'Request copy').click();
+  await page.locator('#approve').click();
+  await page.getByText('Copied',{exact:true}).waitFor();
+  assert.equal(await clipboard(),'Approved text');
+  await button(page,'Request link').click();
+  await page.locator('#artifact-action[open]').waitFor();
+  assert.equal(page.context().pages().length,1);
+  assert.equal(await page.locator('#action-value').textContent(),report);
+  const popup=page.context().waitForEvent('page');
+  await page.locator('#approve').click();
+  const opened=await popup;
+  assert.equal(opened.url(),report);
+  await opened.locator('#scope').waitFor();
+  assert.equal(await opened.evaluate(()=>window.opener),null);
+});
+
+test('source, fallback, readable search, clipboard, Markdown and lifecycle restoration agree',async t=>{
+  const {page}=await open(t,path+'controls');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  const answer=page.locator('[data-message-id="a0"]');
+  await button(page,'Count 4/0').click();
+  await button(page,'Count 5/1').waitFor();
+  await button(answer,'Source').click();
+  assert.equal(await page.locator('iframe').count(),0);
+  assert.equal(await answer.locator('.source').textContent(),'{@body originalProgram}');
+  await button(answer,'Copy source').click();
+  await page.waitForFunction(async()=>await navigator.clipboard.readText()==='{@body originalProgram}');
+  await button(answer,'Rendered').click();
+  await page.waitForSelector('iframe',{state:'attached'});
+  await button(page,'Count 5/1').click();
+  await button(page,'Count 6/2').waitFor();
+  await button(page,'Preview').click();
+  assert.equal(await page.locator('iframe').count(),0);
+  assert.equal(await answer.locator('.prose').innerText(),'Readable forecast');
+  await button(answer,'Copy message').click();
+  await page.waitForFunction(async()=>await navigator.clipboard.readText()==='Readable forecast');
+  await button(page,'Preview').click();
+  await page.waitForSelector('iframe',{state:'attached'});
+  // Exercise the persisted-page event path even where automation disables BFCache.
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  assert.equal(await page.locator('iframe').count(),0);
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await page.waitForSelector('iframe',{state:'attached'});
+  await button(page,'Count 6/2').click();
+  await button(page,'Count 7/3').waitFor();
+  await page.fill('#search','forecast');
+  await page.locator('.result').click();
+  await answer.locator('.prose mark').waitFor();
+  await page.fill('#search','originalProgram');
+  assert.equal(await page.locator('.result').count(),0);
+  await page.click('#export');
+  const readable=await page.inputValue('#source');
+  assert.match(readable,/Readable forecast/);
+  assert.doesNotMatch(readable,/originalProgram/);
+  await page.waitForFunction(count=>document.getElementById('export-count').textContent===count+' tokens',countTokens(readable));
+  await page.locator('#output summary').click();
+  await page.check('[name=original]');
+  const original=await page.inputValue('#source');
+  assert.match(original,/\{@body originalProgram\}/);
+  await page.waitForFunction(count=>document.getElementById('export-count').textContent===count+' tokens',countTokens(original));
+});
+
+test('branch lanes clear labels, the toolbar fits and the tree can collapse without losing its width',async t=>{
+  const {page}=await open(t,path+'controls');
+  await page.locator('.turn-row').first().waitFor();
+  await page.locator('#split').press('ArrowLeft');
+  const width=await page.locator('aside').evaluate(el=>el.offsetWidth);
+  for (const w of [1568,1120,390]) {
+    await page.setViewportSize({width:w,height:780});
+    const layout=await page.evaluate(()=>{
+      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+      const gutter=rect('.graph-lines').right;
+      return {
+        overflow:document.body.scrollWidth>innerWidth,
+        aligned:rect('#branch').bottom<=rect('#settings').bottom+4,
+        clear:[...document.querySelectorAll('.turn-list li')].every(row=>{
+          const check=row.querySelector('input').getBoundingClientRect();
+          return [...row.querySelectorAll('.prompt,.turn-meta')].every(label=>{
+            const box=label.getBoundingClientRect();
+            return box.left>=gutter && box.right<check.left;
+          });
+        })
+      };
+    });
+    assert.equal(layout.overflow,false);
+    assert.equal(layout.clear,true);
+    if(w>940) assert.equal(layout.aligned,true);
+    await button(page,'Hide tree').click();
+    assert.equal(await page.locator('#split').isVisible(),false);
+    assert.equal(await page.locator('aside').isVisible(),false);
+    assert.equal(await page.locator('main').evaluate(el=>el.offsetWidth),w);
+    await button(page,'Show tree').click();
+  }
+  await page.setViewportSize({width:1250,height:900});
+  await button(page,'Hide tree').click();
+  await page.reload();
+  await button(page,'Show tree').waitFor();
+  await page.keyboard.press('/');
+  assert.equal(await page.locator('aside').evaluate(el=>el.offsetWidth),width);
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'search');
+});
+
+test('Reading settings resize artifact prose and tables without resetting interactive state',async t=>{
+  const {page}=await open(t,path+'controls');
+  await button(page,'Count 4/0').click();
+  await button(page,'Count 5/1').waitFor();
+  const fonts=()=>page.evaluate(()=>['.prose','.dil-text','.dil-table-cell'].map(selector=>{
+    const style=getComputedStyle(document.querySelector(selector));
+    return [style.fontSize,style.fontFamily];
+  }));
+  const initial=await fonts();
+  assert.deepEqual(initial,[initial[0],initial[0],initial[0]]);
+  await page.click('#settings');
+  await page.selectOption('[name=size]','24');
+  await page.selectOption('[name=font]','monospace');
+  await button(page,'Done').click();
+  assert.deepEqual(await fonts(),Array(3).fill(['24px','monospace']));
+  await button(page,'Count 5/1').waitFor();
+});
+
+test('artifact text fills the reading width across presets, custom units and reloads',async t=>{
+  const {page}=await open(t,path+'controls');
+  await button(page,'Hide tree').click();
+  await button(page,'Count 4/0').click();
+  await button(page,'Count 5/1').waitFor();
+  const measure=async()=> {
+    const {text,stage,available,transcript}=await page.evaluate(()=>{
+      const stage=document.querySelector('.artifact-stage');
+      const css=getComputedStyle(stage);
+      return {
+        text:document.querySelector('.dil-text').clientWidth,
+        stage:stage.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight),
+        available:document.querySelector('#detail-scroll').clientWidth,
+        transcript:document.querySelector('#transcript').clientWidth
+      };
+    });
+    assert.equal(text,stage);
+    return {transcript,available};
+  };
+  await page.click('#settings');
+  const choose=value=>page.selectOption('[name=width]',value);
+  await choose('54ch');
+  const compact=await measure();
+  await choose('76ch');
+  const standard=await measure();
+  await choose('100ch');
+  const wide=await measure();
+  assert.ok(compact.transcript<standard.transcript && standard.transcript<wide.transcript);
+  await choose('none');
+  const full=await measure();
+  assert.equal(full.transcript,full.available);
+  assert.ok(full.transcript>1100);
+  await choose('custom');
+  await page.fill('#width-value','76');
+  assert.equal((await measure()).transcript,standard.transcript);
+  await page.selectOption('[name=widthUnit]','%');
+  await page.fill('#width-value','80');
+  assert.equal((await measure()).transcript,Math.round(full.available*.8));
+  await page.fill('#width-value','');
+  await button(page,'Done').click();
+  assert.equal(await page.locator('#reading').isVisible(),true);
+  await page.selectOption('[name=widthUnit]','px');
+  await page.fill('#width-value','1130');
+  await button(page,'Done').click();
+  assert.equal((await measure()).transcript,1130);
+  await button(page,'Count 5/1').waitFor();
+  await page.reload();
+  await button(page,'Count 4/0').waitFor();
+  assert.equal((await measure()).transcript,1130);
+  await page.setViewportSize({width:650,height:900});
+  const narrow=await measure();
+  assert.equal(narrow.transcript,narrow.available);
+});
+
+test('scrolling over a tall artifact moves the transcript on desktop and mobile',async t=>{
+  const {page}=await open(t,path+'tall');
+  const stage=page.locator('.artifact-stage');
+  await page.getByText('Paragraph 79',{exact:true}).waitFor();
+  for (const width of [1250,390]) {
+    await page.setViewportSize({width,height:780});
+    await stage.evaluate(el=>el.scrollIntoView({block:'start'}));
+    assert.ok(await stage.evaluate(el=>el.clientHeight>=el.scrollHeight && el.clientHeight>innerHeight));
+    const before=await page.locator('#detail-scroll').evaluate(el=>el.scrollTop);
+    const box=await stage.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+60);
+    await page.mouse.wheel(0,350);
+    await page.waitForFunction(top=>document.querySelector('#detail-scroll').scrollTop>top,before);
+    assert.equal(await stage.evaluate(el=>el.scrollTop),0);
+  }
+});
+
+test('offline ZIP reader lazily caps workers and retains state across scrolling and redraw',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'artifact-zip-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const bytes=await (await fetch(path.replace('/view/','/export/')+'long')).arrayBuffer();
+  const file=join(dir,'tree.html');
+  writeFileSync(file,unzipSync(new Uint8Array(bytes))['tree.html']);
+  const {page}=await open(t,pathToFileURL(file).href,2400);
+  await page.click('#path-mode');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-dil-ready]').length>3);
+  assert.equal(await page.locator('iframe').count(),3);
+  const first=page.locator('[data-message-id="a0"]'),last=page.locator('[data-message-id="a17"]');
+  assert.equal(await last.locator('.dil-button').count(),0);
+  await button(first,'Value 0').click();
+  await button(first,'Value 1').waitFor();
+  await last.scrollIntoViewIfNeeded();
+  await button(last,'Value 0').waitFor();
+  assert.ok(await page.locator('iframe').count()<=3);
+  await first.scrollIntoViewIfNeeded();
+  await button(first,'Value 1').click();
+  await button(first,'Value 2').waitFor();
+  await page.click('#turn-mode');
+  await button(first,'Value 2').waitFor();
+});
+
+for (const [id,reason] of Object.entries({empty:/no content/,big:/too large/,burst:/output budget/,stalled:/stopped responding/})) {
+  test(`${id} preview stops and falls back to readable text`,async t=>{
+    const {page}=await open(t,path+id);
+    const notice=page.locator('.artifact-notice');
+    await notice.waitFor({timeout:8000});
+    assert.match(await notice.textContent(),reason);
+    assert.equal(await page.locator('iframe').count(),0);
+    assert.equal(await page.locator('[data-role=assistant] .prose').innerText(),'Readable forecast');
+  });
+}

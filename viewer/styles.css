@@ -7,23 +7,29 @@
 * {box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 [hidden] {display:none!important}
 body {margin:0;height:100dvh;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
-body :is(button,input,select,textarea):not(.dil-root *) {font:inherit;color:inherit;padding:.35rem .65rem;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0}
-body :is(button,summary,select):not(.dil-root *) {cursor:pointer}
-body button:not(.dil-root *) {font-size:.9375rem;white-space:nowrap}
-body :is(button,select):not(.dil-root *):hover {background:var(--hover)}
-body button.primary:not(.dil-root *),body button[aria-pressed=true]:not(.dil-root *) {color:var(--bg);background:var(--fg);border-color:var(--fg)}
-body button:disabled:not(.dil-root *) {opacity:.55;cursor:default}
+/* Control defaults must not override the graph gutter or component styles. */
+:where(button,input,select,textarea):where(:not(.dil-root *)) {font:inherit;color:inherit;padding:.35rem .65rem;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0}
+:where(button,summary,select):where(:not(.dil-root *)) {cursor:pointer}
+button:where(:not(.dil-root *)) {font-size:.9375rem;white-space:nowrap}
+:where(button,select):where(:not(.dil-root *)):hover {background:var(--hover)}
+button.primary:where(:not(.dil-root *)),button[aria-pressed=true]:where(:not(.dil-root *)) {color:var(--bg);background:var(--fg);border-color:var(--fg)}
+button:where(:not(.dil-root *)):disabled {opacity:.55;cursor:default}
 :focus-visible {outline:2px solid var(--muted);outline-offset:-2px}
-body a:not(.dil-root *) {color:inherit;text-underline-offset:.18em}
+a:where(:not(.dil-root *)) {color:inherit;text-underline-offset:.18em}
 body input[type=checkbox]:not(.dil-root *) {width:1rem;height:1rem;margin:0;accent-color:var(--fg);cursor:pointer;flex:none}
 .mast,.line,.bar,.seg,.message-head,.turn-head {display:flex;align-items:center;gap:8px}
-.mast,.bar {padding:11px 16px;border-bottom:1px solid var(--line)}
+.mast {padding:9px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#toggle-tree {padding:7px;flex:none}
+#toggle-tree svg {display:block}
+#toggle-tree[aria-expanded=true] rect:last-child {fill:currentColor}
+.bar {flex:1 1 15rem;min-width:0}
 .mast a {white-space:nowrap;font-size:.95rem;text-decoration:none;color:var(--muted);margin-right:6px}
 .mast a:hover {text-decoration:underline}
-.mast h1 {min-width:0;flex:1;font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.02em;margin:0}
+.mast h1 {min-width:0;max-width:20vw;font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.02em;margin:0}
 .muted,.turn-head {color:var(--muted);font-size:.9rem}
 #total {white-space:nowrap;margin:0 5px}
 .layout {display:grid;grid-template-columns:clamp(235px,var(--share),calc(100% - 370px)) 9px minmax(0,1fr);min-height:0;flex:1}
+.layout:has(>aside[hidden]) {grid-template: minmax(0,1fr) / minmax(0,1fr)}
 aside,main {display:flex;flex-direction:column;min-width:0;min-height:0}
 #split {cursor:col-resize;touch-action:none;background:linear-gradient(to right,transparent 4px,var(--line) 4px 5px,transparent 5px);display:grid;place-items:center}
 #split:after {content:'';width:3px;height:36px;background:var(--muted);border-radius:4px}
@@ -100,15 +106,21 @@ dialog h2 {font-size:1.2rem;margin:0}
 dialog label {display:flex;align-items:center;gap:12px;margin:12px 0;flex-wrap:wrap}
 dialog label select,dialog label input:not([type=checkbox]) {margin-left:auto;max-width:100%}
 #reading {max-width:420px}
+#custom-width {display:flex;align-items:center;gap:8px;margin:12px 0;flex-wrap:wrap}
+#custom-width label {margin:0 auto 0 0}
+#custom-width input {width:7rem}
 #source {width:100%;height:36vh;display:block;margin:14px 0;line-height:1.55}
 #export-count {margin-right:auto}
 #toast {position:fixed;bottom:18px;left:50%;translate:-50% 0;background:var(--fg);color:var(--bg);border-radius:7px;padding:9px 15px;z-index:6}
-@media(max-width:900px) {
-  .mast {flex-wrap:wrap;gap:6px;padding:8px 10px}
-  .mast h1 {flex-basis:45%}
-  .mast button,.bar button {font-size:.875rem;padding:5px 7px}
+@media(max-width:1150px) {
+  .mast {gap:6px;padding:7px 10px}
+  .mast button {font-size:.875rem;padding:5px 7px}
+  .mast h1 {max-width:13vw}
   #total {margin:0;font-size:.85rem}
-  .bar {padding:9px}
+}
+@media(max-width:940px) {
+  .mast h1 {flex:1;max-width:none}
+  .bar {order:1;flex-basis:100%}
 }
 @media(max-width:680px) {
   .layout {grid-template-columns:100%;grid-template-rows:clamp(100px,var(--share),calc(100% - 135px)) 11px minmax(0,1fr)}
@@ -118,17 +130,15 @@ dialog label select,dialog label input:not([type=checkbox]) {margin-left:auto;ma
   .tools .line {margin:0;flex:none}
   #counts {display:none}
   #search {min-width:0}
-  .mast h1 {flex-basis:35%}
+  .mast h1 {flex-basis:calc(100% - 18rem)}
+  #total {margin-left:auto}
   #transcript {padding-top:6px}
 }
 @media(max-height:460px) and (max-width:680px) {body {min-height:490px}}
 .artifact-preview {margin:10px 0 4px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);font-family:system-ui,sans-serif}
 .artifact-bar {display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--panel);font-size:.86rem;font-weight:600;color:var(--muted)}
 .artifact-bar .artifact-note {font-weight:400;flex:1}
-.artifact-bar button {font-size:.82rem;padding:2px 8px}
-.artifact-stage {padding:16px 18px;max-height:min(78vh,820px);overflow:auto;resize:vertical;min-height:120px;background:var(--bg)}
-.artifact-stage .dil-root {margin:0 auto;max-width:960px}
-.artifact-status {margin:0;padding:16px 18px;color:var(--muted);font:14px/1.5 system-ui,sans-serif}
+.artifact-stage {padding:16px 18px;overflow-x:auto;overflow-y:hidden;min-height:120px;background:var(--bg)}
+#action-value {max-height:55vh;overflow:auto;unicode-bidi:plaintext}
 .artifact-notice {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:.9rem;color:var(--muted)}
-.artifact-notice button {font-size:.82rem;padding:2px 8px}
-@media(max-width:680px) {.artifact-stage {padding:12px;max-height:70vh}}
+@media(max-width:680px) {.artifact-stage {padding:12px}}

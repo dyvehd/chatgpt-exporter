@@ -22,11 +22,6 @@ const safeWebUrl = value => typeof value === 'string' && /^https?:\/\//i.test(va
 const safeImageUrl = value => {
   if (typeof value !== 'string') return null;
   if (/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i.test(value)) return value;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:') return null;
-    if (url.hostname === 'images.openai.com' || url.hostname.endsWith('.oaiusercontent.com')) return url.href;
-  } catch { /* invalid URL */ }
   return null;
 };
 

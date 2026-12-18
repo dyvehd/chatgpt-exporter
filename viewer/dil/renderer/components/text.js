@@ -1,6 +1,7 @@
 /** Text and chrome: text / title / caption / bold / label / code / icon / badge / link / image. */
 import { el, cls, length, applyCommon } from '../dom.js';
 import { iconSvg } from '../icons.js';
+import { safeImageUrl } from './host.js';
 
 function textLike(tag, base) {
   return (props) => {
@@ -89,8 +90,10 @@ export default {
     node.loading = 'lazy';
     function update(p) {
       applyCommon(node, p);
-      if (p.src && /^(https?:|data:image\/)/i.test(p.src)) node.src = p.src;
-      node.alt = p.alt || '';
+      const src = safeImageUrl(p.src);
+      if (src) node.src = src;
+      else node.removeAttribute('src');
+      node.alt = p.alt || (src ? '' : 'Image unavailable offline');
       node.style.height = length(p.height) || 'auto';
       node.style.borderRadius = p.radius === 'full' ? '999px' : '';
     }

@@ -1,134 +1,157 @@
 import { mount } from './renderer/index.js';
 
-const PROTOCOL = 1;
-let frameHTML;
+const live = new Set(), waiting = new Set(), tracked = new Map();
+const states = new WeakMap();
+const maxLive = 3;
+let frameHTML, paused = document.hidden;
 
-function getFrameHTML() {
-  if (frameHTML !== undefined) return frameHTML;
-  const node = document.getElementById('dil-frame');
-  frameHTML = null;
-  if (!node) return null;
-  try { frameHTML = JSON.parse(node.textContent); } catch { frameHTML = null; }
-  return frameHTML;
-}
-
-function countNodes(tree) {
-  let count = 0;
-  const stack = [tree];
-  while (stack.length) {
-    const node = stack.pop();
-    if (!node || typeof node !== 'object') continue;
-    if (Array.isArray(node)) { for (const item of node) stack.push(item); continue; }
-    if (++count > 10000) return count;
-    if (Array.isArray(node.c)) for (const child of node.c) stack.push(child);
+function drain() {
+  while (!paused && waiting.size) {
+    if (live.size === maxLive) {
+      // A tall viewport can fit more than three artifacts. Keep finished DOM
+      // snapshots interactive on demand instead of leaving later ones blank.
+      const ready = [...live].find(item => item.canYield);
+      if (!ready) return;
+      ready.suspend();
+    }
+    const preview = waiting.values().next().value;
+    waiting.delete(preview);
+    preview.start();
   }
-  return count;
 }
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const preview = tracked.get(entry.target);
+    if (!preview || paused) continue;
+    if (entry.isIntersecting) {
+      if (!live.has(preview)) waiting.add(preview);
+    } else preview.suspend();
+  }
+  drain();
+});
+function pause() {
+  paused = true;
+  observer.disconnect();
+  for (const preview of tracked.values()) preview.suspend();
+}
+function resume() {
+  if (!paused || document.hidden) return;
+  paused = false;
+  for (const container of tracked.keys()) observer.observe(container);
+}
+window.addEventListener('pagehide', pause);
+window.addEventListener('pageshow', resume);
+document.addEventListener('visibilitychange', () => document.hidden ? pause() : resume());
 
-/**
- * Mounts one artifact's sandbox and its rendered element tree.
- * The sandbox iframe is headless; it returns a plain JSON tree and model code
- * never gets access to this document.
- */
-export function createDilPreview({ container, artifact, onError, onReady, onAction }) {
-  const html = getFrameHTML();
+// Keep the last DOM snapshot while suspended so scrolling doesn't change the
+// height of the transcript. Only live previews own a frame and worker.
+export function createDilPreview({container, artifact, message, onError, onAction}) {
+  frameHTML ??= JSON.parse(document.getElementById('dil-frame').textContent);
   const root = document.createElement('div');
   root.className = 'dil-root';
-  container.append(root);
+  const activate = document.createElement('button');
+  activate.textContent = 'Activate preview';
+  container.append(root, activate);
+  let frame, port, view, timer, enabled = false, ticket = 0;
+  const pending = [];
+  const approvals = new Set();
 
-  let frame = null, view = null, disposed = false, started = false;
-  let hostTimer, frameReady = false;
-
-  function cleanup() {
-    disposed = true;
-    clearTimeout(hostTimer);
-    window.removeEventListener('message', onMessage);
-    if (frame) {
-      try { frame.contentWindow?.postMessage({ __artifactFrame: true, protocolVersion: PROTOCOL, kind: 'dispose' }, '*'); } catch { /* frame gone */ }
-      frame.remove();
-    }
-    frame = null;
+  function suspend() {
+    waiting.delete(preview);
+    live.delete(preview);
+    clearTimeout(timer);
+    preview.canYield = false;
+    approvals.clear();
+    pending.length = 0;
+    port?.postMessage({kind:'dispose'});
+    port?.close();
+    frame?.remove();
+    port = frame = null;
+    activate.hidden = Boolean(view);
+  }
+  function destroy() {
+    setEnabled(false);
     view?.destroy();
-    view = null;
+    container.replaceChildren();
   }
-
-  function fail(error, stage) {
-    if (disposed) return;
-    cleanup();
-    onError?.(error, stage);
+  function fail(reason) {
+    destroy();
+    onError(reason);
   }
-
-  function send(message) {
-    if (disposed || !frame?.contentWindow) return;
-    frame.contentWindow.postMessage({ __artifactFrame: true, protocolVersion: PROTOCOL, ...message }, '*');
-  }
-
-  function onMessage(event) {
-    if (disposed || !frame || event.source !== frame.contentWindow) return;
-    const message = event.data;
-    if (!message || message.__artifactFrame !== true || message.protocolVersion !== PROTOCOL) return;
-    if (message.kind === 'ready') {
-      frameReady = true;
-      send({
-        kind: 'createRunner', runnerId: 'artifact', compiledDil: artifact.code,
-        constants: artifact.constants, appData: artifact.appData, hosts: artifact.hosts,
-        initialState: artifact.initialState
-      });
-      clearTimeout(hostTimer);
-      hostTimer = setTimeout(() => fail({ name: 'Timeout', message: 'Artifact preview did not respond' }, 'timeout'), 9000);
-    } else if (message.kind === 'snapshot') {
-      clearTimeout(hostTimer);
-      if (disposed) return;
-      if (message.error) {
-        fail(message.error, 'render');
-        return;
-      }
-      if (!message.tree) return;
-      if (countNodes(message.tree) > 10000) {
-        fail({ name: 'Error', message: 'Artifact is too large to preview' }, 'render');
-        return;
-      }
-      try {
-        if (!view) {
-          view = mount(root, message.tree, {
-            appData: artifact.appData,
-            onEvent: (fnId, args) => send({ kind: 'trigger', fnId, args })
-          });
-        } else {
-          view.update(message.tree);
-        }
-        onReady?.();
-      } catch (error) {
-        fail(error, 'render');
-      }
-    } else if (message.kind === 'clientAction') {
-      onAction?.(message.action, message.payload || {});
-    } else if (message.kind === 'failure') {
-      fail(message.error || { name: 'Error', message: 'Artifact preview failed' }, message.stage);
-    }
-  }
-
-  window.addEventListener('message', onMessage);
-  hostTimer = setTimeout(() => fail({ name: 'Timeout', message: 'Artifact sandbox did not start' }, 'start'), 9000);
-
-  function start() {
-    if (started || disposed) return;
-    started = true;
-    if (!html) {
-      queueMicrotask(() => fail({ name: 'Error', message: 'Artifact sandbox template is missing' }, 'setup'));
+  function receive({data}) {
+    if (this !== port) return;
+    clearTimeout(timer);
+    if (data.kind === 'idle') {
+      suspend();
+      drain();
       return;
     }
-    frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', 'allow-scripts');
-    frame.setAttribute('referrerpolicy', 'no-referrer');
-    frame.setAttribute('aria-hidden', 'true');
-    frame.tabIndex = -1;
-    frame.title = 'Artifact sandbox';
-    frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
-    frame.srcdoc = html;
+    if (data.kind !== 'snapshot') return fail(data.error || 'Invalid preview');
+    try {
+      if (view) view.update(data.tree);
+      else view = mount(root, data.tree, {appData:artifact.appData, onEvent});
+      states.set(message, data.state);
+      if (approvals.delete(data.ticket) && data.action && enabled) onAction(data.action);
+      if (data.ticket === ticket) {
+        preview.canYield = true;
+        drain();
+      }
+    } catch (error) { fail(error.message); }
+  }
+  function start() {
+    live.add(preview);
+    ticket = 0;
+    activate.hidden = true;
+    const sandbox = document.createElement('iframe');
+    sandbox.hidden = true;
+    sandbox.title = 'Artifact sandbox';
+    sandbox.setAttribute('sandbox', 'allow-scripts');
+    sandbox.referrerPolicy = 'no-referrer';
+    sandbox.onload = () => {
+      if (frame !== sandbox || port) return;
+      const channel = new MessageChannel();
+      port = channel.port1;
+      port.onmessage = receive;
+      const {code, constants, hosts, appData, initialState} = artifact;
+      sandbox.contentWindow.postMessage({code, constants, hosts, appData, initialState, state:states.get(message)}, '*', [channel.port2]);
+      for (const event of pending) port.postMessage(event);
+      pending.length = 0;
+    };
+    sandbox.srcdoc = frameHTML;
+    frame = sandbox;
+    timer = setTimeout(() => fail('Artifact sandbox did not respond'), 9000);
     document.body.append(frame);
   }
-
-  start();
-  return { destroy: cleanup, get started() { return frameReady; } };
+  function wake() {
+    if (paused || !enabled || frame) return;
+    waiting.delete(preview);
+    if (live.size === maxLive) live.values().next().value.suspend();
+    start();
+  }
+  function onEvent(fnId, args, event) {
+    if (paused || !enabled || !event.trusted) return;
+    wake();
+    preview.canYield = false;
+    const input = {fnId, args, ticket:++ticket};
+    if (['click','submit','keydown','change'].includes(event.type)) approvals.add(ticket);
+    if (port) port.postMessage(input);
+    else if (pending.length < 32) pending.push(input);
+    else fail('Too many pending events');
+  }
+  function setEnabled(value) {
+    if (value === enabled) return;
+    enabled = value;
+    if (enabled) {
+      tracked.set(container, preview);
+      if (!paused) observer.observe(container);
+    } else {
+      tracked.delete(container);
+      observer.unobserve(container);
+      suspend();
+      queueMicrotask(drain);
+    }
+  }
+  const preview = {start, suspend, destroy, setEnabled};
+  activate.onclick = wake;
+  return preview;
 }

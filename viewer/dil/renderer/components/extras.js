@@ -75,7 +75,7 @@ export default {
     function update(p) {
       applyCommon(node, p);
       latest = p;
-      const hasClick = Boolean(p.onClick && p.onClick.__dilFn);
+      const hasClick = Boolean(!p.disabled && p.onClick?.__dilFn);
       node.className = cls('dil-pressable', [hasClick, 'dil-pressable-active']);
       node.setAttribute('role', hasClick ? 'button' : 'group');
       node.tabIndex = hasClick ? 0 : -1;
@@ -87,7 +87,7 @@ export default {
       const fnId = latest.onClick && latest.onClick.__dilFn;
       if (!fnId) return;
       event.preventDefault();
-      ctx.onEvent(fnId, [], { type: 'keydown', key: event.key });
+      ctx.onEvent(fnId, [], { type: 'keydown', trusted: event.isTrusted });
     });
     update(props);
     return { node, update };
