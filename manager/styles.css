@@ -1,0 +1,50 @@
+:root {
+  color-scheme:dark; --bg:#171717; --fg:#efefef; --muted:#b0b0b0; --line:#383838;
+  --panel:#222; --hover:#303030; --warn:#e6bd83;
+  font: 17px/1.5 system-ui,sans-serif;
+}
+:root.light {color-scheme:light;--bg:#fff;--fg:#191919;--muted:#575757;--line:#ddd;--panel:#fafafa;--hover:#eee;--warn:#874300}
+* {box-sizing:border-box}
+body {margin:0; background:var(--bg); color:var(--fg)}
+main {max-width:72rem; margin:auto; padding:clamp(16px,3vw,40px)}
+header, .tools, .status, article, .links {display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1rem}
+header {margin-bottom:1.2rem}
+h1,h2,p {margin:0}
+h1 {font-size:1.65rem; letter-spacing:-.03em}
+input,button,select,.zip {font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.42rem .72rem; max-width:100%}
+button,select,.zip {cursor:pointer; font-size:.92rem}
+button:hover,select:hover,.zip:hover {background:var(--hover)}
+button:disabled {opacity:.6;cursor:default}
+#scope {min-width:0; text-overflow:ellipsis}
+#theme {margin-left:auto}
+#search {flex:1 1 16rem; min-width:0}
+label {white-space:nowrap; font-size:.95rem}
+input[type=checkbox] {width:1rem; height:1rem; vertical-align:-.15rem; accent-color:var(--fg)}
+.status {justify-content:space-between; margin:.85rem 0; font-size:.88rem; color:var(--muted)}
+#reload {padding:0; font-size:inherit; border:none; text-decoration:underline; text-underline-offset:.2em; background:none}
+#error,.warn {color:var(--warn)}
+article {border-top:1px solid var(--line); padding:1rem 0; flex-wrap:nowrap; scroll-margin:1rem}
+article:focus-within h2 a {text-decoration:underline}
+article>div {flex:1; min-width:0; overflow-wrap:anywhere}
+h2 {font-size:1.12rem; font-weight:600; line-height:1.35}
+a {color:inherit; text-decoration:none; text-underline-offset:.2em}
+a:not(.zip):hover {text-decoration:underline}
+article p,.links {color:var(--muted); margin-top:.26rem; font-size:.9rem}
+.excerpt {color:var(--fg);margin-top:.45rem;overflow-wrap:anywhere}
+mark {background:#ffe185;color:#222;border-radius:2px}
+#more {margin:1rem auto}
+#more:not([hidden]) {display:block}
+summary {cursor:pointer}
+.issues {font-size:.9rem; margin-top:.26rem; color:var(--muted)}
+.links {gap:.2rem 1rem}
+.links a {text-decoration:underline; text-decoration-color:var(--line)}
+.links a:hover {color:var(--fg)}
+.zip {flex:none}
+@media(max-width:620px) {
+  :root {font-size:16px}
+  #scope {order:3; flex-basis:100%}
+  #search {flex-basis:100%}
+  article {align-items:baseline; gap:.5rem}
+  .zip {padding:.25rem .42rem}
+  .tools {justify-content:space-between}
+}

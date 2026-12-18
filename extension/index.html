@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChatGPT Tree Sync</title><link rel="stylesheet" href="styles.css"></head>
+<body><main><header><p>Local archive</p><h1>ChatGPT Tree Sync</h1></header>
+<form id="pair"><label>Manager address <input id="address" type="url" value="http://127.0.0.1:4520" required></label>
+<label>Pairing code <input id="token" type="password" required autocomplete="off"></label><button type="submit">Save pairing</button></form>
+<p>Copy the pairing code from the file shown in the manager terminal. The browser tab stays open while syncing.</p>
+<label><input id="files" type="checkbox" checked> Retrieve available attachments</label>
+<div class="controls"><button id="sync" type="button">Sync now</button><button id="reconcile" type="button">Reconcile account</button><button id="export" type="button">Sync and export open chat</button></div>
+<p id="status" role="status" aria-live="polite"></p><div class="controls"><a id="manager" href="http://127.0.0.1:4520" target="_blank" rel="noreferrer">Open manager</a><a id="saved-export" hidden>Download ZIP</a></div>
+</main><script type="module" src="app.mjs"></script></body></html>

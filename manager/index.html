@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatGPT Tree Manager</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Chats</h1>
+      <select id="scope" aria-label="Account and workspace" disabled></select>
+      <button id="theme"></button>
+    </header>
+    <div class="tools">
+      <input id="search" type="search" maxlength="512" aria-label="Search titles and messages across all accounts" placeholder="Search titles and messages across all accounts" autocomplete="off" aria-keyshortcuts="/">
+      <select id="order" aria-label="Sort chats"><option value="relevance" hidden disabled>Relevance</option><option value="new" selected>Newest</option><option value="old">Oldest</option><option value="title">Title A–Z</option></select>
+      <label><input type="checkbox" id="archive"> Include archived</label>
+    </div>
+    <div class="status"><span id="catalog" role="status">Loading local archive…</span><button id="reload" title="Reread local data without contacting ChatGPT">Reload local data</button></div>
+    <p id="error" role="alert" hidden></p>
+    <div id="chats"></div>
+    <button id="more" hidden>Show more results</button>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

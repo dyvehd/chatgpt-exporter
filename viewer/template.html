@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'">
+<title>Turn tree</title>
+<style>/*STYLES*/</style>
+</head>
+<body>
+<header class="mast">
+  <!--LIBRARY--><h1 id="tree-title"></h1>
+  <span id="total" class="muted" title="Tokens in the Markdown to copy, using o200k_base locally. Excludes image bytes and chat framing."></span>
+  <button id="copy" class="primary">Copy path</button>
+  <button id="export">Export…</button>
+  <button id="settings">Reading</button>
+  <button id="theme"></button>
+</header>
+<div class="layout">
+  <aside aria-label="Conversation tree">
+    <div class="tools">
+      <input id="search" type="search" autocomplete="off" aria-label="Search across all paths" placeholder="Search all paths" aria-keyshortcuts="Control+f Meta+f /">
+      <div class="line"><span id="counts" class="muted"></span><button id="clear" hidden>Clear picks</button></div>
+    </div>
+    <div id="graph-scroll"><div id="tree"></div><div id="results" hidden></div></div>
+  </aside>
+  <div id="split" role="separator" tabindex="0" aria-label="Resize turn tree" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="75" title="Drag or use arrow keys to resize. Double-click to reset."></div>
+  <main>
+    <div class="bar">
+      <select id="branch" aria-label="Branch path"></select>
+      <div class="seg"><button id="turn-mode">Turn</button><button id="path-mode">Full path</button></div>
+    </div>
+    <div id="detail-scroll" tabindex="-1"><div id="transcript" aria-label="Transcript"></div></div>
+  </main>
+</div>
+<div id="hover" hidden></div>
+<dialog id="reading" aria-labelledby="reading-title">
+  <form method="dialog" id="appearance">
+    <div class="line"><h2 id="reading-title">Reading</h2><button>Done</button></div>
+    <label>Text size <select name="size"><option>15</option><option>16</option><option selected>18</option><option>20</option><option>22</option><option>24</option><option>28</option></select></label>
+    <label>Font <select name="font"><option value="system-ui">System</option><option value="Georgia, serif">Georgia</option><option value="serif">Serif</option><option value="monospace">Monospace</option><option value="Arial, sans-serif">Arial</option></select></label>
+    <label>Text width <select name="width"><option value="54ch">Compact · 54 ch</option><option value="76ch" selected>Standard · 76 ch</option><option value="100ch">Wide · 100 ch</option><option value="none">Full width</option></select></label>
+    <label><input name="raw" type="checkbox"> Show non-transcript records</label>
+    <label><input name="wrap" type="checkbox" checked> Wrap long lines of code</label>
+  </form>
+</dialog>
+<dialog id="output" aria-labelledby="export-title">
+  <div class="line"><h2 id="export-title">Export Markdown</h2><button id="close-export">Close</button></div>
+  <label>Include <select id="range"><option value="path">Current path</option><option value="turn">Current turn</option><option value="picked">Picked turns</option><option value="all">All branches · shared turns once</option></select></label>
+  <details><summary>Markdown format</summary>
+    <form id="format">
+      <label>Document title <input name="title" value="{title}"></label>
+      <label>Message heading <input name="header" value="{name}"></label>
+      <small>Heading fields: {name}, {role}, {n} (turn), {time} (UTC), {id}, {chat}</small>
+      <label>User name <input name="user" value="User"></label>
+      <label>Assistant name <input name="assistant" value="Assistant"></label>
+      <label>Heading level <select name="level"><option value="0">Plain text</option><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+      <label>Separator <input name="separator" value="---"></label>
+      <label><input type="checkbox" name="nest"> Nest headings inside messages</label>
+      <label><input type="checkbox" name="files" checked> Include attachment references</label>
+      <label><input type="checkbox" name="gaps" checked> Mark skipped turns</label>
+      <label><input type="checkbox" name="raw"> Include non-transcript JSON</label>
+      <button type="reset">Reset format</button>
+    </form>
+  </details>
+  <textarea id="source" aria-label="Markdown preview" spellcheck="false" readonly></textarea>
+  <div class="line"><span id="export-count" class="muted"></span><button id="copy-export">Copy Markdown</button><button id="download" class="primary">Download .md</button></div>
+</dialog>
+<div id="toast" hidden role="status"></div>
+<noscript>Enable JavaScript to use the turn tree. The ZIP contains the source tree.json.</noscript>
+<!--EXPORT-->
+</body>
+</html>
