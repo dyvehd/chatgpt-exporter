@@ -29,6 +29,14 @@ const controls = `
     );
   }));`;
 const scenarios = {
+  contents:`DIL.render(__dil.jsx(()=>{
+    const [next,set]=DIL.useState(false);
+    return __dil.jsx(__dil.Fragment,null,
+      __dil.jsx('title',{size:'xl'},'Chapter'),
+      __dil.jsx('card',null,__dil.jsx('title',{size:'md'},'Card metric')),
+      __dil.jsx('button',{onClick:()=>set(true)},'Change section'),
+      __dil.jsx('title',{size:'lg'},next?'Updated':'Overview'));
+  }));`,
   visuals:`DIL.render(__dil.jsx('box',null,
     __dil.jsx('row',null,__dil.jsx(AsyncImage,{__resolutionId:'tea'}),__dil.jsx('text',null,'Tea')),
     __dil.jsx('box',{align:'center'},__dil.jsx('icon',{name:'wallet',size:'2xl'}),__dil.jsx('title',{size:'2xl'},'Budget')),
@@ -75,10 +83,16 @@ before(async()=>{
     for(let i=0;i<(id==='long'?18:1);i++) {
       append('q'+i,'user','Prompt '+i);
       const meta=metadata(scenarios[id]);
+      if (id==='contents') meta.model_dil_v2.fallbackMarkdown='## Fallback heading';
       if (id==='visuals') meta.model_dil_v2.appData.opGenui.componentResults.tea={
         componentName:'AsyncImage',status:'resolved',state:{frame_max_width:'112px',frame_aspect_ratio:'3:4',
           image_fit:'contain',images:[{content_url:'https://images.openai.com/static-rsc-4/tea',alt:'Tea bottle'}]}};
       append('a'+i,'assistant','{@body originalProgram}',meta);
+    }
+    if (id==='contents') {
+      append('q1','user','# Not an answer');
+      const body='Paragraph.\n\n'.repeat(24);
+      append('a1','assistant',`# Guide\n\n## **Repeated**\n\n${body}## Repeated\n\n${body}### Last\n\nEnd.`);
     }
     if (id==='controls') {
       for (let i=1;i<=4;i++) {
@@ -205,6 +219,49 @@ test('source, fallback, readable search, clipboard, Markdown and lifecycle resto
   const original=await page.inputValue('#source');
   assert.match(original,/\{@body originalProgram\}/);
   await page.waitForFunction(count=>document.getElementById('export-count').textContent===count+' tokens',countTokens(original));
+});
+
+test('contents follows rendered assistant headings across preview updates, fallback and full path',async t=>{
+  const {page}=await open(t,path+'contents');
+  await button(page,'Show table of contents').click();
+  const nav=page.getByRole('navigation',{name:'Table of contents'});
+  await button(nav,'Overview').waitFor();
+  assert.deepEqual(await nav.locator('.contents-link').allTextContents(),['Chapter','Overview']);
+  await button(page,'Change section').click();
+  await button(nav,'Updated').waitFor();
+  await button(nav,'Collapse Chapter').click();
+  assert.equal(await button(nav,'Updated').isVisible(),false);
+  await button(nav,'Expand Chapter').click();
+  await button(page,'Preview').click();
+  await button(nav,'Fallback heading').waitFor();
+  assert.equal(await button(nav,'Chapter').count(),0);
+  await button(page,'Full path').click();
+  await button(nav,'Turn 2').waitFor();
+  await button(nav,'Chapter').waitFor();
+  assert.equal(await button(nav,'Not an answer').count(),0);
+  await button(nav,'Repeated').nth(1).click();
+  const position=()=>page.evaluate(()=>document.querySelector('[data-message-id="a1"] h2:last-of-type').getBoundingClientRect().top-
+    document.getElementById('detail-scroll').getBoundingClientRect().top);
+  assert.ok(Math.abs(await position()-16)<2);
+  assert.equal(await button(nav,'Repeated').nth(1).getAttribute('aria-current'),'location');
+  await page.locator('#detail-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);
+  await nav.locator('[aria-current]').filter({hasText:'Last'}).waitFor();
+  await page.reload();
+  await button(nav,'Last').waitFor();
+  await button(page,'Close table of contents').click();
+  assert.equal(await nav.isVisible(),false);
+});
+
+test('narrow contents floats over the reader and closes after jumping',async t=>{
+  const {page}=await open(t,path+'contents');
+  await page.setViewportSize({width:390,height:780});
+  await button(page,'Full path').click();
+  await button(page,'Show table of contents').click();
+  await button(page,'Last').click();
+  assert.equal(await page.locator('#contents').isVisible(),false);
+  assert.equal(await page.locator('#detail-scroll').evaluate(el=>el.offsetWidth),390);
+  await page.locator('.prose h3').waitFor();
+  assert.ok(await page.locator('.prose h3').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
 });
 
 test('branch lanes clear labels, the toolbar fits and the tree can collapse without losing its width',async t=>{

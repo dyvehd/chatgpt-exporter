@@ -3,6 +3,7 @@ import { markdown, readable, source } from './transcript.js';
 import { renderText } from './rich.js';
 import { artifactOf } from './artifact.mjs';
 import { createDilPreview } from './dil/client.js';
+import { setupContents } from './contents.js';
 
 const $ = id=>document.getElementById(id);
 const data = JSON.parse($('turn-data').textContent);
@@ -132,6 +133,7 @@ treeToggle.onclick=()=>{
   store('tree-hidden',String(treePane.hidden));
 };
 showTree(load('tree-hidden')!=='true');
+const updateContents=setupContents({make,load,store});
 function hover(id,button) {
   const box=$('hover');
   clearTimeout(hoverTimer);
@@ -314,6 +316,7 @@ function draw() {
   let target;
   for (const group of mode==='path'?paths.get(active):[current]) {
     const section=make('section',null,'turn-detail');
+    section.dataset.turnNumber=group.index+1;
     if (group===current) target=section;
     const head=make('div',null,'turn-head');
     head.append(make('span',`Turn ${group.index+1} of ${active.steps.length}`),action('Copy turn',()=>copy(build([group]))));
@@ -342,6 +345,7 @@ function draw() {
     }
     searchTarget=null;
   }
+  updateContents();
 }
 function navigate(group,nextMode=mode) {
   hover(null);
