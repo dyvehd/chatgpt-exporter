@@ -406,19 +406,19 @@
 
 /* -- data ------------------------------------------------------------------ */
 
-.dil-table { display: flex; flex-direction: column; width: 100%; font-size: var(--size); }
-.dil-table-row {
-  display: flex;
-  gap: 12px;
-  padding: 10px 4px;
-  border-bottom: 1px solid var(--dil-border);
-  align-items: center;
-}
+.dil-table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; }
+.dil-table { display: table; width: 100%; border-collapse: collapse; font-size: var(--size); line-height: 1.4; }
+.dil-table-row { display: table-row; border-bottom: 1px solid var(--dil-border); }
 .dil-table-row:last-child { border-bottom: 0; }
-.dil-table-header { font-size: var(--dil-sm); font-weight: 500; color: var(--dil-text-tertiary); padding-top: 4px; }
+.dil-table-header, .dil-table-cell[role="columnheader"] { font-weight: 600; }
 .dil-table-row.dil-clickable { cursor: pointer; border-radius: 10px; }
 .dil-table-row.dil-clickable:hover, .dil-table-row.dil-selected { background: var(--dil-sunken); }
-.dil-table-cell { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dil-table-cell { display: table-cell; vertical-align: top; padding: 8px; }
+.dil-table-cell:first-child { padding-left: 0; }
+.dil-table-cell:last-child { padding-right: 0; }
+/* Keep whole words in the table's intrinsic column measurements. */
+.dil-table-cell, .dil-table-cell .dil-text { overflow-wrap: break-word; }
+.dil-table-content { display: flex; flex-direction: column; gap: 2px; }
 
 .dil-list { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; }
 .dil-list-none { list-style: none; padding-left: 0; }

@@ -1,11 +1,13 @@
 /** Data display: table / list / progress / stat. */
-import { el, cls, length, applyCommon } from '../dom.js';
+import { el, cls, applyCommon } from '../dom.js';
 
 export default {
-  table(props) {
-    const node = el('div', 'dil-table');
-    node.setAttribute('role', 'table');
-    return { node, update: (p) => applyCommon(node, p) };
+  table() {
+    const node = el('div', 'dil-table-scroll');
+    const childHost = el('div', 'dil-table');
+    childHost.setAttribute('role', 'table');
+    node.append(childHost);
+    return { node, childHost, update: (p) => applyCommon(node, p) };
   },
 
   'table-row'(props) {
@@ -21,15 +23,17 @@ export default {
 
   'table-cell'(props) {
     const node = el('div', 'dil-table-cell');
-    node.setAttribute('role', 'cell');
+    const childHost = el('div', 'dil-table-content');
+    node.append(childHost);
     function update(p) {
       applyCommon(node, p);
-      node.style.textAlign = p.align === 'end' || p.align === 'right' ? 'right' : p.align === 'center' ? 'center' : '';
-      node.style.alignItems = p.align === 'end' || p.align === 'right' ? 'flex-end' : p.align === 'center' ? 'center' : '';
-      node.style.flex = p.width ? `0 0 ${length(p.width)}` : '';
+      node.setAttribute('role', p.header ? 'columnheader' : 'cell');
+      const right = p.align === 'end' || p.align === 'right';
+      node.style.textAlign = right ? 'right' : p.align === 'center' ? 'center' : '';
+      childHost.style.alignItems = right ? 'flex-end' : p.align === 'center' ? 'center' : '';
     }
     update(props);
-    return { node, update };
+    return { node, childHost, update };
   },
 
   list(props) {

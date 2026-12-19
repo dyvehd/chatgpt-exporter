@@ -40,7 +40,7 @@ Open a message result to jump to the matching turn, including alternate replies.
 ## Read and export
 
 - **Follow a branch.** A turn groups a prompt with its replies. **Version** marks alternatives in the same chat; **New chat** marks a separate conversation branched from it. Choose **Full path** to read from the beginning of the selected branch.
-- **Navigate a long answer.** Click the list icon at the top right to open **Contents**. Click a heading to jump, or fold a section with its chevron. **Reading** controls font, size, and text width.
+- **Navigate a long answer.** Click the list icon at the top right to open **Contents**. The vertical line marks all sections currently in view. Click a heading to jump, or fold a section with its chevron. **Reading** controls font, size, and text width.
 - **Make a Markdown excerpt.** Check two turns, or Shift-click to select a range. Choose **Export… → Picked turns**, adjust **Markdown format**, then copy the preview or download the `.md` file. The token estimate uses `o200k_base`, not ChatGPT's billing calculation.
 - **Keep an offline copy.** Click **ZIP** beside a chat in the library. Extract the archive and open `tree.html` in a browser with JavaScript enabled. `tree.json` contains the saved graph, and `attachments/` contains available files. Start from the parent chat to include its saved descendant chats.
 

@@ -37,6 +37,12 @@ const scenarios = {
       __dil.jsx('button',{onClick:()=>set(true)},'Change section'),
       __dil.jsx('title',{size:'lg'},next?'Updated':'Overview'));
   }));`,
+  columns:`DIL.render(__dil.jsx('table',null, ...[
+    ['No.', 'Approach', 'Description'],
+    ['1', 'New product', 'A product based on an invention that has never been available before.'],
+    ['10', 'New market', 'An existing product for a new audience.']
+  ].map((row,i)=>__dil.jsx('table-row',null,...row.map(value=>
+    __dil.jsx('table-cell',{header:i===0},__dil.jsx('text',null,value)))))));`,
   visuals:`DIL.render(__dil.jsx('box',null,
     __dil.jsx('row',null,__dil.jsx(AsyncImage,{__resolutionId:'tea'}),__dil.jsx('text',null,'Tea')),
     __dil.jsx('box',{align:'center'},__dil.jsx('icon',{name:'wallet',size:'2xl'}),__dil.jsx('title',{size:'2xl'},'Budget')),
@@ -92,7 +98,7 @@ before(async()=>{
     if (id==='contents') {
       append('q1','user','# Not an answer');
       const body='Paragraph.\n\n'.repeat(24);
-      append('a1','assistant',`# Guide\n\n## **Repeated**\n\n${body}## Repeated\n\n${body}### Last\n\nEnd.`);
+      append('a1','assistant',`# Guide\n\n## **Repeated**\n\n${body}### Discussion\n\nQuestion?\n\n## Next\n\n### Approach\n\nIntro.\n\n## Repeated\n\n${body}### Last\n\nEnd.`);
     }
     if (id==='controls') {
       for (let i=1;i<=4;i++) {
@@ -221,6 +227,37 @@ test('source, fallback, readable search, clipboard, Markdown and lifecycle resto
   await page.waitForFunction(count=>document.getElementById('export-count').textContent===count+' tokens',countTokens(original));
 });
 
+test('contents marker spans the continuing section and all headings in view across levels',async t=>{
+  const {page}=await open(t,path+'contents',720);
+  await button(page,'Full path').click();
+  await button(page,'Show table of contents').click();
+  const nav=page.locator('#contents-list');
+  const highlighted=nav.locator('.contents-link.in-view:visible');
+  const check=async labels=>{
+    await highlighted.nth(labels.length-1).waitFor();
+    assert.deepEqual(await highlighted.allTextContents(),labels);
+    const {top,bottom,first,last}=await highlighted.evaluateAll(links=>{
+      const list=document.getElementById('contents-list');
+      const marker=getComputedStyle(list,'::before');
+      const top=list.getBoundingClientRect().top-list.scrollTop+parseFloat(marker.top);
+      return {top,bottom:top+parseFloat(marker.height),first:links[0].getBoundingClientRect().top,
+        last:links.at(-1).getBoundingClientRect().bottom};
+    });
+    assert.ok(Math.abs(top-first)<=1 && Math.abs(bottom-last)<=1);
+  };
+  await button(nav,'Discussion').waitFor();
+  await page.locator('.prose h3').first().evaluate(el=>el.scrollIntoView({block:'center'}));
+  await check(['Repeated','Discussion','Next','Approach','Repeated']);
+  await button(nav,'Collapse Next').click();
+  await check(['Repeated','Discussion','Next','Repeated']);
+  await button(nav,'Expand Next').click();
+  await button(nav,'Repeated').nth(1).click();
+  await button(nav,'Discussion').and(highlighted).waitFor({state:'hidden'});
+  await check(['Repeated']);
+  await page.locator('#detail-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);
+  await check(['Repeated','Last']);
+});
+
 test('contents follows rendered assistant headings across preview updates, fallback and full path',async t=>{
   const {page}=await open(t,path+'contents');
   await button(page,'Show table of contents').click();
@@ -260,8 +297,9 @@ test('narrow contents floats over the reader and closes after jumping',async t=>
   await button(page,'Last').click();
   assert.equal(await page.locator('#contents').isVisible(),false);
   assert.equal(await page.locator('#detail-scroll').evaluate(el=>el.offsetWidth),390);
-  await page.locator('.prose h3').waitFor();
-  assert.ok(await page.locator('.prose h3').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+  const heading=page.getByRole('heading',{name:'Last',exact:true});
+  await heading.waitFor();
+  assert.ok(await heading.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
 });
 
 test('branch lanes clear labels, the toolbar fits and the tree can collapse without losing its width',async t=>{
@@ -302,6 +340,22 @@ test('branch lanes clear labels, the toolbar fits and the tree can collapse with
   await page.keyboard.press('/');
   assert.equal(await page.locator('aside').evaluate(el=>el.offsetWidth),width);
   assert.equal(await page.evaluate(()=>document.activeElement.id),'search');
+});
+
+test('artifact table columns share widths based on content, not equal fractions',async t=>{
+  const {page}=await open(t,path+'columns');
+  const table=page.getByRole('table');
+  await table.getByRole('columnheader',{name:'Description'}).waitFor();
+  for (const width of [1250,390]) {
+    await page.setViewportSize({width,height:900});
+    const [header,...body]=await table.getByRole('row').evaluateAll(rows=>
+      rows.map(row=>Array.from(row.children,cell=>cell.getBoundingClientRect().width)));
+    for (const row of body) assert.deepEqual(row,header);
+    const [number,approach,description]=header;
+    assert.ok(number<approach && approach<description);
+    assert.ok(number<(number+approach+description)*.15);
+    assert.ok(await table.evaluate(el=>el.clientWidth<=el.parentElement.clientWidth));
+  }
 });
 
 test('Reading settings resize artifact prose and tables without resetting interactive state',async t=>{

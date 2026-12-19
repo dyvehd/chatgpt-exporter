@@ -19,7 +19,7 @@ function sections(transcript) {
       number=turn===previousTurn?number+1:1;
       previousTurn=turn;
       const label='Turn '+turn.dataset.turnNumber+(number>1?' · Reply '+number:'');
-      const row={target:reply,label,level:0};
+      const row={target:reply,reply,label,level:0};
       rows.push(row);
       parents.push(row);
     }
@@ -28,7 +28,7 @@ function sections(transcript) {
       if (!label) continue;
       const level=preview ? Math.max(1,titleSizes.findIndex(size=>target.classList.contains('dil-title-'+size))+1) : Number(target.tagName[1]);
       while (parents.length && parents.at(-1).level>=level) parents.pop();
-      const row={target,label,level,parent:parents.at(-1)};
+      const row={target,reply,label,level,parent:parents.at(-1)};
       parents.push(row);
       rows.push(row);
     }
@@ -43,28 +43,71 @@ export function setupContents({make,load,store}) {
   const transcript=document.getElementById('transcript');
   const reader=document.getElementById('detail-scroll');
   const folded=new WeakSet();
-  let rows=[],active,jump,frame,dirty,overlay;
+  let rows=[],active,jump,frame,dirty,overlay,resize;
+  let start=0,end=0;
 
-  function track() {
-    if (!rows.length) return;
-    // Find the last heading above the reading line without measuring every
-    // section on each scroll. At the bottom, a short last section still wins.
-    const line=reader.getBoundingClientRect().top+32;
+  // Rows are in reading order. Locate both viewport edges without measuring
+  // the entire transcript on every scroll.
+  function lowerBound(y) {
     let lo=0,hi=rows.length;
     while (lo<hi) {
       const mid=(lo+hi)>>1;
-      if (rows[mid].target.getBoundingClientRect().top<=line) lo=mid+1;
+      if (rows[mid].target.getBoundingClientRect().top<y) lo=mid+1;
       else hi=mid;
     }
-    const bottom=reader.scrollTop>0 && reader.scrollTop+reader.clientHeight>=reader.scrollHeight-1;
-    if (jump?.top!==reader.scrollTop) jump=null;
-    let row=jump?.row ?? rows[bottom?rows.length-1:Math.max(0,lo-1)];
+    return lo;
+  }
+
+  function visible(row) {
     for (let parent=row.parent;parent;parent=parent.parent) if (folded.has(parent.target)) row=parent;
-    if (row===active) return;
-    active?.button.removeAttribute('aria-current');
-    active=row;
-    row.button.setAttribute('aria-current','location');
-    row.button.scrollIntoView({block:'nearest'});
+    return row;
+  }
+
+  function highlight(first,after,layout) {
+    if (first===start && after===end && !layout) return;
+    for (let i=start;i<end;i++) {
+      if (i<first || i>=after) rows[i].button.classList.remove('in-view');
+    }
+    start=first;
+    end=after;
+    if (start===end) {
+      list.style.removeProperty('--span');
+      return;
+    }
+    // List-relative offsets keep one continuous marker beside wrapped labels
+    // and across nesting levels, even when the list scrolls independently.
+    const top=rows[start].button.offsetTop;
+    const last=rows[end-1].button;
+    const bottom=last.offsetTop+last.offsetHeight;
+    const height=list.clientHeight;
+    const scroll=list.scrollTop;
+    for (let i=start;i<end;i++) rows[i].button.classList.add('in-view');
+    list.style.setProperty('--start',top+'px');
+    list.style.setProperty('--span',(bottom-top)+'px');
+    if (top<scroll || bottom>scroll+height) {
+      list.scrollTop=bottom-top+32>height ? top : top<scroll ? top-16 : bottom-height+16;
+    }
+  }
+
+  function track(layout=false) {
+    if (!rows.length) return;
+    const {top,bottom}=reader.getBoundingClientRect();
+    // A section continues until the next heading or the end of its reply.
+    // Allow for the 16px of breathing room left by go().
+    let first=Math.max(0,lowerBound(Math.min(top+17,bottom))-1);
+    const after=lowerBound(bottom);
+    if (first<after && rows[first].reply.getBoundingClientRect().bottom<=top) first++;
+    const atEnd=reader.scrollTop>0 && reader.scrollTop+reader.clientHeight>=reader.scrollHeight-1;
+    if (jump?.top!==reader.scrollTop) jump=null;
+    // Keep a single accessible location even when several sections are in view.
+    const row=first<after ? visible(jump?.row ?? rows[atEnd?after-1:first]) : null;
+    if (row!==active) {
+      active?.button.removeAttribute('aria-current');
+      active=row;
+      active?.button.setAttribute('aria-current','location');
+    }
+    if (first===after) highlight(0,0,layout);
+    else highlight(visible(rows[first]).index,visible(rows[after-1]).index+1,layout);
   }
 
   function go(row) {
@@ -90,7 +133,7 @@ export function setupContents({make,load,store}) {
       if (children.hidden) folded.delete(row.target);
       else folded.add(row.target);
       update();
-      track();
+      track(true);
     };
     update();
     row.button.before(fold);
@@ -104,8 +147,11 @@ export function setupContents({make,load,store}) {
       rows[i].target===target && rows[i].label===label && rows[i].level===level)) return;
     rows=next;
     active=jump=null;
+    start=end=0;
+    list.style.removeProperty('--span');
     const frag=document.createDocumentFragment();
-    for (const row of rows) {
+    for (const [index,row] of rows.entries()) {
+      row.index=index;
       const parent=row.parent;
       const group=parent ? (parent.children??=addChildren(parent)) : frag;
       const item=row.item=make('li');
@@ -126,13 +172,14 @@ export function setupContents({make,load,store}) {
       frame=null;
       if (dirty) refresh();
       dirty=false;
-      track();
+      track(resize);
+      resize=false;
     });
   }
   // Preview snapshots are lazy and can change after interaction. Watch their
   // completion marker and representation switches only while the panel is open.
   const changes=new MutationObserver(()=>schedule(true));
-  const sizes=new ResizeObserver(()=>schedule());
+  const sizes=new ResizeObserver(()=>{resize=true;schedule();});
   reader.addEventListener('scroll',()=>schedule());
   function show(open) {
     panel.hidden=!open;
@@ -143,6 +190,7 @@ export function setupContents({make,load,store}) {
       changes.observe(transcript,{subtree:true,attributes:true,attributeFilter:['hidden','data-dil-ready']});
       sizes.observe(transcript);
       sizes.observe(reader);
+      sizes.observe(list);
       schedule(true);
     } else {
       changes.disconnect();
