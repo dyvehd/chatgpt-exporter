@@ -11,6 +11,7 @@ import { createManager } from './http.mjs';
 import { renderZIP } from '../viewer/render.mjs';
 import { project } from '../viewer/model.mjs';
 import { markdown } from '../viewer/transcript.js';
+import { downloadImage } from './images.mjs';
 
 const identity = { account:'person-a',workspace:'personal',email:'person@example.test' };
 const item = (id,update_time=1) => ({ id,title:id,update_time });
@@ -199,6 +200,65 @@ test('bad graphs cannot replace expanded history and skipped files remain queued
   assert.throws(()=>put(s,next,graph('chat',{revision:1})),{status:422});
   assert.throws(()=>put(s,next,{...graph('chat',{revision:2}),coverage:'conversation'}),{status:422});
   assert.equal(s.tree(p.scope,'chat').conversations.chat.coverage,'expanded-catalog');
+});
+
+test('image backfill uses current resolved metadata, isolates scopes and never queues CDN IDs as files',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'tree-images-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'archive.sqlite');
+  const old=createStore(file);
+  const p=old.catalog({identity,items:[item('chat')]});
+  const g=graph('chat');
+  const url='https://images.openai.com/static-rsc-4/example?purpose=full';
+  const state={images:[{content_url:url},{url:'https://example.org/third-party'}]};
+  const image={componentName:'AsyncImage',status:'resolved',state};
+  g.mapping.answer.message.metadata.model_dil_v2={appData:{opGenui:{componentResults:{
+    image,group:{...image,componentName:'AsyncImageGroup'},
+    unresolved:{...image,status:'pending',state:{images:[{url:url+'2'}]}}
+  }}}};
+  put(old,p,g);
+  old.close();
+  const db=new DatabaseSync(file);
+  db.exec('DELETE FROM chat_assets; PRAGMA user_version=1');
+  db.close();
+  const s=createStore(file);t.after(()=>s.close());
+  const plan=s.catalog({identity,items:[item('chat')]});
+  assert.deepEqual(plan.wanted,[]);
+  assert.deepEqual(plan.attachmentIds,[]);
+  const ids=s.pendingImages(plan);
+  assert.equal(ids.length,1);
+  const id=ids[0];
+  const other=s.catalog({identity:{...identity,workspace:'other'},items:[]});
+  await assert.rejects(s.cacheImage({...other,id}),{status:404});
+  await assert.rejects(s.cacheImage({...p,id}),{status:409});
+  await s.cacheImage({...plan,id},async (requested,opts)=>{
+    assert.equal(requested,url);
+    assert.equal(opts.credentials,'omit');
+    assert.equal(opts.redirect,'manual');
+    return new Response('not an image',{headers:{'Content-Type':'image/png'}});
+  });
+  assert.equal(s.tree(plan.scope,'chat').attachments[id].failureStage,'validation');
+  assert.deepEqual(s.pendingImages(plan),[]);
+  state.images[0].content_url=url+'3';
+  put(s,plan,g);
+  const [replacement]=s.pendingImages(plan);
+  assert.ok(replacement && replacement!==id);
+  await assert.rejects(s.cacheImage({...plan,id:replacement},async()=>{
+    s.catalog({identity,items:[item('chat')]});
+    return new Response(null,{status:403});
+  }),{status:409});
+  assert.equal(s.tree(plan.scope,'chat').attachments[replacement].availability,'not-fetched');
+});
+
+test('artifact downloads reject foreign hosts, redirects, oversized responses and active content',async()=>{
+  const url='https://images.openai.com/static-rsc-4/a';
+  for (const target of ['http://images.openai.com/a','https://images.openai.com.evil.test/a','https://images.openai.com@evil.test/a']) {
+    assert.equal((await downloadImage(target,()=>assert.fail('unexpected request'))).status,422);
+  }
+  const attempt=response=>downloadImage(url,async()=>response);
+  assert.equal((await attempt(Response.redirect('https://example.org/'))).status,302);
+  assert.equal((await attempt(new Response('<svg onload=\"alert(1)\"/>'))).status,422);
+  assert.equal((await attempt(new Response(null,{headers:{'content-length':'20000000'}}))).status,413);
 });
 
 test('ZIP contains both branch types and includes cached bytes only once per file',t=>{

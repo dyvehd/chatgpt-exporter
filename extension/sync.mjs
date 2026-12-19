@@ -65,8 +65,16 @@ export async function syncAccount({provider,post,reconcile=false,focus=false,att
   });
   await post('failures',{...batch,failures:[...failures].map(([id,error])=>({id,error}))});
   let downloaded=0, unavailable=0, denied=0, consecutive=0, paused=false;
+  const images=attachments?await post('images',batch):[];
+  for(const id of images){
+    progress('Artifact images: '+(downloaded+unavailable)+' / '+images.length+' checked…');
+    const {status}=await post('image',{...batch,id});
+    if(status===200)downloaded++;else unavailable++;
+    if(status===429 || status===503)throw Object.assign(Error(`Image downloads paused (${status}). Graphs were saved.`),{status});
+  }
+  const total=images.length+fileIds.size;
   if(attachments)for(const id of fileIds){
-    progress('Files: '+(downloaded+unavailable)+' / '+fileIds.size+' checked…');
+    progress('Files: '+(downloaded+unavailable)+' / '+total+' checked…');
     let file;
     try {
       ({file}=await request({kind:'file',id}));
@@ -88,7 +96,7 @@ export async function syncAccount({provider,post,reconcile=false,focus=false,att
       if(++consecutive===DENIAL_LIMIT) {paused=true;break;}
     } else consecutive=0;
   }
-  const remaining=paused?fileIds.size-downloaded-unavailable:0;
+  const remaining=paused?total-downloaded-unavailable:0;
   return {scope:plan.scope,listed:plan.listed,verified:confirmed.size,changed,failed:failures.size,downloaded,unavailable,
     denied,paused,remaining,consecutive,
     exportChat:focus&&confirmed.has(current)?current:null};

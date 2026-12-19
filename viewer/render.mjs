@@ -2,11 +2,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import { strToU8, zipSync } from 'fflate';
+import { icons } from 'lucide';
 import { project } from './model.mjs';
 import { hasArtifact } from './artifact.mjs';
 import { buildDilFrame } from './dil/frame.mjs';
 
-const license=readFileSync(new URL('./dil/LICENSE',import.meta.url),'utf8');
+const license=readFileSync(new URL('./dil/LICENSE',import.meta.url),'utf8')+'\n'+
+  readFileSync(new URL('../../LICENSE',import.meta.resolve('lucide')),'utf8');
 const css=readFileSync(new URL('./styles.css',import.meta.url),'utf8')+'\n'+
   readFileSync(new URL('./dil/dil.css',import.meta.url),'utf8');
 const template=readFileSync(new URL('./template.html',import.meta.url),'utf8').replace('/*STYLES*/',()=>css);
@@ -14,7 +16,7 @@ const bundle = name => buildSync({
   entryPoints:[fileURLToPath(new URL(name,import.meta.url))],bundle:true,write:false,
   platform:'browser',target:'es2022',minify:true,charset:'utf8',legalComments:'inline'
 }).outputFiles[0].text.replace(/<\/script/gi,'<\\/script');
-let script, tokenizer, mermaid;
+let script, tokenizer, mermaid, iconData;
 const payload=data=>JSON.stringify(data).replace(/</g,'\\u003c');
 export function renderHTML(tree, asset, scope) {
   const view=project(tree);
@@ -32,6 +34,10 @@ export function renderHTML(tree, asset, scope) {
     blocks.push('<script>'+mermaid+'\n</script>');
   }
   const artifacts=hasArtifact(view);
+  if (artifacts) {
+    iconData ??= payload(Object.fromEntries(Object.entries(icons).map(([name,nodes])=>[name.toLowerCase(),nodes])));
+    blocks.push('<script type="application/json" id="dil-icons">'+iconData+'</script>');
+  }
   const frame=artifacts?'<script type="application/json" id="dil-frame">'+payload(buildDilFrame())+'</script>':'';
   const inline='<script type="application/json" id="turn-data">'+json+'</script>'+frame+blocks.join('')+
     '<script type="text/plain" id="tokenizer">'+tokenizer+'</script><script>'+script+'\n</script>';

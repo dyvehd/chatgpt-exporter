@@ -113,19 +113,30 @@ export function graphView(data, {choose,pick,hover}) {
     rowUI.get(selected).button.scrollIntoView({block:'nearest'});
   }
   const assetURLs = new Map;
+  const images = new Map();
+  for (const [id,file] of Object.entries(data.files)) {
+    if (file.imageSource && file.available) images.set(file.imageSource,id);
+  }
+  function imageUrl(source) {
+    const id = images.get(source);
+    if (id) return assetUrl(id,data.files[id]);
+  }
+  function assetUrl(id,f) {
+    if (!assetURLs.has(id)) {
+      const b64 = $("asset-" + id).textContent;
+      const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      assetURLs.set(id, URL.createObjectURL(new Blob([bytes], { type: f.type || "application/octet-stream" })));
+    }
+    return assetURLs.get(id);
+  }
   function attachment(id) {
     const f = data.files[id], figure = make("figure", null, "attachment");
     if (!f.available) {
       figure.append(make("figcaption", f.name + " · unavailable in export"));
       return figure;
     }
-    if (!assetURLs.has(id)) {
-      const b64 = $("asset-" + id).textContent;
-      const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      assetURLs.set(id, URL.createObjectURL(new Blob([bytes], { type: f.type || "application/octet-stream" })));
-    }
-    const href = assetURLs.get(id);
-    if (f.type?.startsWith("image/")) {
+    const href = assetUrl(id,f);
+    if (!f.imageSource && f.type?.startsWith("image/")) {
       const img = make("img");
       img.src = href;
       img.alt = f.name;
@@ -140,5 +151,5 @@ export function graphView(data, {choose,pick,hover}) {
     figure.append(cap);
     return figure;
   }
-  return {make,ordered,rowUI,routesAt,routes,mark,attachment};
+  return {make,ordered,rowUI,routesAt,routes,mark,attachment,imageUrl};
 }

@@ -18,7 +18,6 @@ import extras from './components/extras.js';
 import { svgFactories } from './components/svg.js';
 import { defineHost } from './components/host.js';
 import { createPatcher, flatten } from './patch.js';
-import { iconSvg, ICON_NAMES } from './icons.js';
 
 export const FACTORIES = { ...layout, ...text, ...controls, ...data, ...charts, ...extras, svg: svgFactories.svg };
 
@@ -30,6 +29,7 @@ export function mount(container, tree, options = {}) {
   const ctx = {
     onEvent: options.onEvent || (() => {}),
     onMissingComponent: options.onMissingComponent,
+    imageUrl: options.imageUrl,
     componentResults: componentResults(options.appData),
   };
   const { patchChildren } = createPatcher(FACTORIES, ctx, svgFactories);
@@ -58,4 +58,4 @@ export function mount(container, tree, options = {}) {
   return view;
 }
 
-export { defineHost, flatten, iconSvg, ICON_NAMES };
+export { defineHost, flatten };

@@ -9,7 +9,7 @@ const data = JSON.parse($('turn-data').textContent);
 const root = document.documentElement;
 const title = data.chats[data.root].title;
 document.title = $('tree-title').title = $('tree-title').textContent = title;
-const {make,ordered,rowUI,routesAt,routes,mark,attachment} = graphView(data,{choose,pick,hover});
+const {make,ordered,rowUI,routesAt,routes,mark,attachment,imageUrl} = graphView(data,{choose,pick,hover});
 const picked = new Map();
 const positions = new Map(ordered.map((t,i)=>[t.id,i]));
 const paths = new Map(data.routes.map(route=>[route,route.steps.map((step,index)=>({route,step,index}))]));
@@ -253,7 +253,7 @@ function record(n,files) {
     const startPreview=()=>{
       notice.textContent='';
       controller=createDilPreview({
-        container:previewStage,artifact,message:m,onAction:approveAction,
+        container:previewStage,artifact,message:m,onAction:approveAction,imageUrl,
         onError:reason=>{
           previews.delete(controller);
           controller=null;

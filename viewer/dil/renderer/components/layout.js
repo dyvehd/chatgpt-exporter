@@ -1,6 +1,14 @@
 /** Layout: box / row / column / grid / card / divider / spacer. */
 import { el, cls, space, length, justifyToken, applyCommon } from '../dom.js';
 
+// Keep theme tokens in CSS. Literal colors can only set background-color,
+// never the background shorthand (which could load a URL).
+function background(node, value) {
+  const token = typeof value === 'string' && /^(?:surface(?:-secondary|-tertiary)?|raised|sunken)$/.test(value);
+  node.style.backgroundColor = !token && typeof value === 'string' && CSS.supports('color',value) ? value : '';
+  return [token, `dil-bg-${value}`];
+}
+
 /** The flex containers share one implementation; only the default direction differs. */
 function flexBox(direction) {
   return (props) => {
@@ -11,7 +19,7 @@ function flexBox(direction) {
         `dil-box dil-${direction}`,
         [p.border, 'dil-border'],
         [p.radius, `dil-radius-${p.radius}`],
-        [p.background, `dil-bg-${p.background}`],
+        background(node, p.background),
         [p.align, `dil-align-${p.align}`],
         [p.justify, `dil-justify-${justifyToken(p.justify)}`],
         [p.wrap, 'dil-wrap'],
@@ -21,7 +29,8 @@ function flexBox(direction) {
       node.style.gap = space(p.gap);
       node.style.padding = space(p.padding);
       node.style.flex = p.flex && p.flex !== true ? String(p.flex) : '';
-      node.style.height = length(p.height);
+      if (p.width == null && p.size != null) node.style.width = length(p.size);
+      node.style.height = length(p.height ?? p.size);
     }
     update(props);
     return { node, update };
@@ -61,7 +70,7 @@ export default {
     const node = el('div');
     function update(p) {
       applyCommon(node, p);
-      node.className = cls('dil-card', [p.background, `dil-bg-${p.background}`]);
+      node.className = cls('dil-card', background(node, p.background));
       node.style.gap = space(p.gap);
       node.style.padding = space(p.padding);
     }

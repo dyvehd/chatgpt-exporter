@@ -133,6 +133,8 @@ test('rendered pages and ZIPs include the sandbox frame only for artifact chats'
   assert.match(meta(artifactHTML), /frame-src 'self'/);
   const license=readFileSync(new URL('./dil/LICENSE',import.meta.url),'utf8');
   assert.ok(artifactHTML.includes(license));
+  const iconsLicense=readFileSync(new URL('../../LICENSE',import.meta.resolve('lucide')),'utf8');
+  assert.ok(artifactHTML.includes(iconsLicense));
   assert.doesNotMatch(meta(plainHTML), /unsafe-eval|frame-src/);
   const embedded = artifactHTML.match(/<script type="application\/json" id="dil-frame">([\s\S]*?)<\/script>/);
   assert.ok(embedded);
@@ -142,7 +144,9 @@ test('rendered pages and ZIPs include the sandbox frame only for artifact chats'
   assert.equal(plainHTML.includes('id="dil-frame"'), false);
   const zip = unzipSync(renderZIP(artifactTree, () => null));
   assert.equal(strFromU8(zip['tree.html']), artifactHTML);
-  assert.equal(strFromU8(zip['dil-LICENSE.txt']),license);
+  const notices=strFromU8(zip['dil-LICENSE.txt']);
+  assert.ok(notices.includes(license));
+  assert.ok(notices.includes(iconsLicense));
 });
 
 test('SVG attributes and host image/link URLs reject active content', () => {

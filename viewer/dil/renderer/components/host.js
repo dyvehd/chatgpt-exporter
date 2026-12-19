@@ -37,32 +37,37 @@ function citationText(state) {
   };
 }
 
-function imageElement(image, state) {
-  const src = safeImageUrl(image.content_url || image.url);
-  if (!src) return null;
+function imageElement(image, state, imageUrl) {
+  const source = image?.content_url || image?.url;
+  const src = safeImageUrl(source) || imageUrl?.(source);
+  const alt = String(image?.alt || image?.title || image?.image_search_query || state.alt || 'Artifact image');
+  const unavailable = () => {
+    const note = el('span', 'dil-image-missing');
+    note.textContent = `${alt} · image unavailable offline`;
+    return note;
+  };
+  if (!src) return unavailable();
   const img = el('img');
   img.src = src;
-  img.alt = String(image.alt || image.title || image.image_search_query || state.alt || 'Artifact image');
+  img.alt = alt;
   img.loading = 'lazy';
   img.referrerPolicy = 'no-referrer';
   const cap = /^\d+(?:px|%)$/.test(String(state.frame_max_width || '')) ? String(state.frame_max_width) : '';
-  img.style.maxWidth = cap || '100%';
-  if (state.image_fit === 'cover') img.style.objectFit = 'cover';
-  if (/^\d+:\d+$/.test(String(state.aspect_ratio || ''))) {
-    img.style.aspectRatio = String(state.aspect_ratio).replace(':', ' / ');
+  if (cap) img.style.width = cap;
+  img.style.maxWidth = '100%';
+  if (['contain','cover'].includes(state.image_fit)) img.style.objectFit = state.image_fit;
+  const ratio = state.frame_aspect_ratio || state.aspect_ratio;
+  if (/^[1-9]\d*:[1-9]\d*$/.test(String(ratio))) {
+    img.style.aspectRatio = String(ratio).replace(':', ' / ');
   }
-  img.addEventListener('error', () => {
-    const note = el('span', 'dil-image-missing');
-    note.textContent = img.alt || 'Image unavailable';
-    img.replaceWith(note);
-  }, { once: true });
+  img.addEventListener('error', () => img.replaceWith(unavailable()), { once: true });
   return img;
 }
 
 const HOST = {
   MemoryCite() {
     const node = el('span', 'dil-memory-cite');
-    node.innerHTML = iconSvg('sparkles', 12);
+    node.append(iconSvg('sparkles', 12));
     const memory = el('span');
     memory.textContent = 'Memory';
     node.append(memory);
@@ -73,7 +78,7 @@ const HOST = {
 
   FileCite(props, result) {
     const node = el('span', 'dil-host-cite');
-    node.innerHTML = iconSvg('file-search', 12);
+    node.append(iconSvg('file-search', 12));
     const label = el('span');
     node.append(label);
     function update() {
@@ -129,7 +134,7 @@ const HOST = {
 
   Entity(props, result) {
     const node = el('span', 'dil-host-entity');
-    node.innerHTML = iconSvg('user', 12);
+    node.append(iconSvg('user', 12));
     const label = el('span');
     node.append(label);
     function update() {
@@ -176,50 +181,25 @@ const HOST = {
     return { node, update };
   },
 
-  AsyncImage(props, result) {
-    const wrap = el('figure', 'dil-host-image');
-    const images = el('div', 'dil-host-image-row');
-    wrap.append(images);
-    let signature = null;
-    function update() {
-      const state = result.state || {};
-      const list = Array.isArray(state.images) ? state.images : [];
-      const next = JSON.stringify([list, state.frame_max_width, state.image_fit, state.aspect_ratio]);
-      if (next === signature) return;
-      signature = next;
-      images.replaceChildren();
-      for (const image of list.slice(0, 6)) {
-        const img = imageElement(image, state);
-        if (img) images.append(img);
-      }
-      wrap.hidden = !images.childElementCount;
-    }
-    update();
-    return { node: wrap, update };
-  },
-
-  AsyncImageGroup(props, result) {
-    const wrap = el('figure', 'dil-host-image-group');
-    const grid = el('div', 'dil-host-image-grid');
-    wrap.append(grid);
-    let signature = null;
-    function update() {
-      const state = result.state || {};
-      const list = Array.isArray(state.images) ? state.images : [];
-      const next = JSON.stringify([list, state.layout, state.aspect_ratio]);
-      if (next === signature) return;
-      signature = next;
-      grid.replaceChildren();
-      for (const image of list.slice(0, 9)) {
-        const img = imageElement(image, state);
-        if (img) grid.append(img);
-      }
-      wrap.hidden = !grid.childElementCount;
-    }
-    update();
-    return { node: wrap, update };
-  }
+  AsyncImage: imageHost('dil-host-image', 'dil-host-image-row', 6),
+  AsyncImageGroup: imageHost('dil-host-image-group', 'dil-host-image-grid', 9)
 };
+
+// Resolved state is immutable for the lifetime of a handle. The patcher
+// recreates it on resolution changes. Blob URLs never enter the sandbox.
+function imageHost(className, layout, limit) {
+  return (_props, result, ctx) => {
+    const wrap = el('figure', className);
+    const images = el('div', layout);
+    const state = result.state || {};
+    if (Array.isArray(state.images)) {
+      for (const image of state.images.slice(0,limit)) images.append(imageElement(image,state,ctx.imageUrl));
+    }
+    wrap.append(images);
+    wrap.hidden = !images.childElementCount;
+    return { node:wrap, update() {} };
+  };
+}
 
 export function defineHost(name, factory) {
   HOST[name] = factory;
@@ -230,14 +210,15 @@ export { safeImageUrl, safeWebUrl };
 export function createHostComponent(tag, props, ctx) {
   const match = resolved(tag, props, ctx);
   if (match) {
-    const handle = match.factory(props, match.result);
+    const handle = match.factory(props, match.result, ctx);
     handle.node.setAttribute('data-d-resolution', match.id);
     return handle;
   }
   ctx.onMissingComponent?.(tag, props && props.__resolutionId ? ctx.componentResults[props.__resolutionId] : null);
   const node = el('div', 'dil-widget dil-widget-unresolved');
-  node.innerHTML =
-    `<span class="dil-widget-icon">${iconSvg('layers', 16)}</span>` +
-    `<span class="dil-widget-body"><b>${esc(tag)}</b><small>Not available in this preview</small></span>`;
+  const icon = el('span', 'dil-widget-icon');
+  icon.append(iconSvg('layers', 16));
+  node.innerHTML = `<span class="dil-widget-body"><b>${esc(tag)}</b><small>Not available in this preview</small></span>`;
+  node.prepend(icon);
   return { node, update: p => applyCommon(node, p) };
 }

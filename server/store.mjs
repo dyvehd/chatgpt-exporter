@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { seconds, visible } from '../messages.mjs';
 import { createSearch } from './search.mjs';
+import { downloadImage, imageSource } from './images.mjs';
 
 export const DAY = 86_400_000;
 const ROTATION_BATCH = 8;
@@ -21,9 +22,8 @@ export function problem(status, message) { return Object.assign(new Error(messag
 
 export function assetRefs(mapping) {
   const refs = new Map();
-  const add = (nodeId, pointer, name) => {
-    if (typeof pointer !== 'string') return;
-    const id = pointer.match(/(?:^|[\/:#])(file[_-][A-Za-z0-9_-]+)(?=$|#)/)?.[1];
+  const add = (nodeId, pointer, name, id = typeof pointer==='string' &&
+    pointer.match(/(?:^|[\/:#])(file[_-][A-Za-z0-9_-]+)(?=$|#)/)?.[1]) => {
     if (!id) return;
     if (!refs.has(id)) refs.set(id, { pointers: new Set(), refs: new Set(), names: new Set() });
     const record = refs.get(id);
@@ -34,6 +34,18 @@ export function assetRefs(mapping) {
     const message = node.message;
     for (const part of Array.isArray(message?.content?.parts) ? message.content.parts : []) add(nodeId, part?.asset_pointer);
     for (const a of Array.isArray(message?.metadata?.attachments) ? message.metadata.attachments : []) add(nodeId, a?.id, a?.name);
+    if (message?.author?.role !== 'assistant') continue;
+    const results=message.metadata?.model_dil_v2?.appData?.opGenui?.componentResults;
+    if (!results) continue;
+    for (const result of Object.values(results)) {
+      if (result?.status!=='resolved' || !['AsyncImage','AsyncImageGroup'].includes(result.componentName)) continue;
+      const images=result.state?.images;
+      if (!Array.isArray(images)) continue;
+      for (const image of images) {
+        const url=imageSource(image);
+        if (url) add(nodeId,url,image.alt || image.title || image.image_search_query || 'Artifact image','image-'+digest(url));
+      }
+    }
   }
   return refs;
 }
@@ -130,11 +142,31 @@ export function createStore(filename, clock = Date.now) {
     });
   }
   const index = createSearch(db,transaction);
+  // Old graphs already contain the component results. Index them without
+  // changing graph verification dates or making any network requests.
+  if (stmt('PRAGMA user_version').get().user_version<2) transaction(()=>{
+    const insert=stmt('INSERT OR IGNORE INTO chat_assets VALUES(?,?,?)');
+    for (const row of stmt("SELECT scope,id,graph FROM chats WHERE instr(graph,'AsyncImage')").iterate()) {
+      for (const id of assetRefs(JSON.parse(row.graph).mapping).keys()) insert.run(row.scope,row.id,id);
+    }
+    db.exec('PRAGMA user_version=2');
+  });
   const getScope = stmt('SELECT * FROM scopes WHERE id=?');
   const chat = stmt('SELECT * FROM chats WHERE scope=? AND id=?');
   function checkRevision(scope, revision) {
     uid(scope);
     if (getScope.get(scope)?.revision !== revision) throw problem(409, 'A newer sync started; run sync again');
+  }
+  function pendingAssets(scope, pattern, now) {
+    return stmt(`SELECT DISTINCT f.asset FROM chat_assets f
+      LEFT JOIN assets a ON f.scope=a.scope AND f.asset=a.id
+      WHERE f.scope=? AND f.asset GLOB ? AND (a.id IS NULL OR (a.status<>200 AND a.checked_at<=?))`)
+      .all(scope,pattern,now-DAY).map(r=>r.asset);
+  }
+  // Query after graph updates so replaced image URLs never enter the download queue.
+  function pendingImages({scope,revision}) {
+    checkRevision(scope,revision);
+    return pendingAssets(scope,'image-*',clock());
   }
   function catalog({ identity, items, reconcile = false, focus }) {
     const account = uid(identity?.account), workspace = uid(identity?.workspace);
@@ -170,10 +202,8 @@ export function createStore(filename, clock = Date.now) {
           .sort((a,b)=>a.verified_at-b.verified_at).slice(0, ROTATION_BATCH);
         for (const r of oldest) wanted.add(r.id);
       }
-      const attachmentIds=stmt(`SELECT DISTINCT f.asset FROM chat_assets f
-        LEFT JOIN assets a ON f.scope=a.scope AND f.asset=a.id
-        WHERE f.scope=? AND (a.id IS NULL OR (a.status<>200 AND a.checked_at<=?))`).all(scope,now-DAY).map(r=>r.asset);
-      return { scope, revision: getScope.get(scope).revision, wanted: [...wanted], listed: rows.size, attachmentIds };
+      return { scope, revision: getScope.get(scope).revision, wanted: [...wanted], listed: rows.size,
+        attachmentIds:pendingAssets(scope,'file*',now) };
     });
   }
   function saveGraph({ scope, revision, graph: record }) {
@@ -205,7 +235,12 @@ export function createStore(filename, clock = Date.now) {
       }
       stmt('UPDATE chats SET verified_at=?,verified_key=catalog_key,error=NULL WHERE scope=? AND id=?').run(now,scope,graph.id);
       const existing = stmt('SELECT status,checked_at FROM assets WHERE scope=? AND id=?');
-      const missingAssets = [...assets.keys()].filter(id => { const row = existing.get(scope,id); return !row || row.status !== 200 && now-row.checked_at>=DAY; });
+      const missingAssets = [];
+      for (const id of assets.keys()) {
+        if (id.startsWith('image-')) continue;
+        const row = existing.get(scope,id);
+        if (!row || row.status!==200 && now-row.checked_at>=DAY) missingAssets.push(id);
+      }
       return { changed, missingAssets };
     });
   }
@@ -217,13 +252,17 @@ export function createStore(filename, clock = Date.now) {
   }
   function saveAsset({ scope, revision, id, status, mime, base64, stage }) {
     checkRevision(scope,revision); uid(id);
+    if (id.startsWith('image-')) throw problem(400,'Use the artifact image endpoint');
     if (!Number.isInteger(status) || status < 200 || status > 599) throw problem(400,'Invalid file status');
     const good = status === 200;
-    // Never persist provider response bodies, signed URLs or arbitrary error text.
-    const failureStage = !good && ['lookup','download','validation','size-limit'].includes(stage) ? stage : null;
     if (good && (typeof base64 !== 'string' || base64.length === 0 || base64.length > 23_000_000)) throw problem(400,'Invalid attachment payload');
     const bytes = good ? Buffer.from(base64,'base64') : null;
     if (good && bytes.length === 0) throw problem(400,'Empty attachment');
+    persistAsset(scope,id,{status,mime,stage,bytes});
+  }
+  function persistAsset(scope,id,{status,mime,stage,bytes=null}) {
+    const good=status===200;
+    const failureStage = !good && ['lookup','download','validation','size-limit'].includes(stage) ? stage : null;
     const sha = bytes && digest(bytes);
     transaction(() => {
       if (good) stmt('INSERT OR IGNORE INTO blobs VALUES(?,?,?)').run(scope,sha,bytes);
@@ -234,6 +273,21 @@ export function createStore(filename, clock = Date.now) {
   }
   const getAsset = stmt(`SELECT a.id,a.status,a.mime,a.sha,a.checked_at,a.stage,length(b.bytes) AS size FROM assets a
     LEFT JOIN blobs b ON b.scope=a.scope AND b.sha=a.sha WHERE a.scope=? AND a.id=?`);
+  async function cacheImage({scope,revision,id}, request) {
+    checkRevision(scope,revision);
+    if (!uid(id).startsWith('image-')) throw problem(400,'Invalid image ID');
+    const existing=getAsset.get(scope,id);
+    if (existing && (existing.status===200 || clock()-existing.checked_at<DAY)) return {status:existing.status};
+    // Resolve only from this workspace's current graph, never a caller-provided URL.
+    const row=stmt(`SELECT c.graph FROM chat_assets f JOIN chats c ON c.scope=f.scope AND c.id=f.chat
+      WHERE f.scope=? AND f.asset=? LIMIT 1`).get(scope,id);
+    const url=row && assetRefs(JSON.parse(row.graph).mapping).get(id)?.pointers.values().next().value;
+    if (!url) throw problem(404,'No such artifact image');
+    const result=await downloadImage(url,request);
+    checkRevision(scope,revision);
+    persistAsset(scope,id,result);
+    return {status:result.status};
+  }
   function tree(scope, root) {
     uid(scope); uid(root);
     const source = chat.get(scope,root);
@@ -276,7 +330,7 @@ export function createStore(filename, clock = Date.now) {
       rootConversationId:root,coverage:{ catalogAt:scopeRow.catalog_at, detached:'indexed chats only' },
       conversations,detachedBranches,attachments };
   }
-  return { catalog,saveGraph,recordFailures,saveAsset,tree,search:index.search,
+  return { catalog,saveGraph,recordFailures,saveAsset,pendingImages,cacheImage,tree,search:index.search,
     scopes:()=>stmt(`WITH files AS (
         SELECT f.scope,count(*) AS files,count(a.status) AS checked,count(*) FILTER (WHERE a.status=200) AS saved
         FROM (SELECT DISTINCT scope,asset FROM chat_assets) f

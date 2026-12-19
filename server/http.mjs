@@ -48,9 +48,10 @@ export function createManager(store,token) {
           return sendZIP(res,store,scope,id);
         }
         const handler={ '/api/sync/catalog':store.catalog,'/api/sync/graph':store.saveGraph,
+          '/api/sync/images':store.pendingImages,'/api/sync/image':store.cacheImage,
           '/api/sync/asset':store.saveAsset,'/api/sync/failures':store.recordFailures }[url.pathname];
         if(!handler)throw problem(404,'Unknown sync endpoint');
-        return sendJSON(res,200,handler(await body(req))??{ok:true});
+        return sendJSON(res,200,await handler(await body(req))??{ok:true});
       }
       const openingDashboard=url.pathname==='/'&&req.headers['sec-fetch-mode']==='navigate';
       if(!openingDashboard&&(req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!==local)))throw problem(403,'Cross-site access denied');

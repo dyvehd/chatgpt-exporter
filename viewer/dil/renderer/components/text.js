@@ -54,7 +54,7 @@ export default {
       const next = `${p.name}|${p.size}`;
       if (next !== sig) {
         sig = next;
-        node.innerHTML = iconSvg(p.name, p.size);
+        node.replaceChildren(iconSvg(p.name, p.size));
       }
     }
     update(props);
@@ -103,7 +103,7 @@ export default {
 
   spinner(props) {
     const node = el('span', 'dil-spinner');
-    node.innerHTML = iconSvg('loader');
+    node.append(iconSvg('loader'));
     return { node, update: (p) => applyCommon(node, p) };
   },
 };

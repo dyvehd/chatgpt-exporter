@@ -29,6 +29,18 @@ const controls = `
     );
   }));`;
 const scenarios = {
+  visuals:`DIL.render(__dil.jsx('box',null,
+    __dil.jsx('row',null,__dil.jsx(AsyncImage,{__resolutionId:'tea'}),__dil.jsx('text',null,'Tea')),
+    __dil.jsx('box',{align:'center'},__dil.jsx('icon',{name:'wallet',size:'2xl'}),__dil.jsx('title',{size:'2xl'},'Budget')),
+    ...['air-vent','laptop','fan'].map(name=>__dil.jsx('icon',{name,size:'3xl'})),
+    ...['crown','swords','footprints','target'].map(name=>__dil.jsx('box',{padding:3},
+      __dil.jsx('icon',{name,size:'2xl',color:'secondary'}),__dil.jsx('text',null,name))),
+    __dil.jsx('icon',{name:'alert-circle',color:'warning'}),
+    ...[100,65,30,100,90].map((w,i)=>__dil.jsx('box',{height:i<3?'10px':'28px',background:'surface-tertiary'},
+      __dil.jsx('box',{width:w+'%',height:i<3?'10px':'28px',background:i===3?'#D59B54':'#648BC6'}))),
+    __dil.jsx('row',null,...['#D59B54','#648BC6'].map(background=>__dil.jsx('box',{size:'10px',radius:'full',background}))),
+    __dil.jsx('box',{background:'url(https://example.invalid/blocked.png)'})
+  ));`,
   controls, empty:'DIL.render(null);', big:`DIL.render('x'.repeat(1100000));`,
   burst:`DIL.render(__dil.jsx(()=>{const [n,set]=DIL.useState(0);DIL.useEffect(()=>{if(n<500)set(n+1)},[n]);return String(n)}));`,
   stalled:`DIL.render('Initial content'); DIL.useEffect(()=>self.close(),[]);`,
@@ -62,7 +74,11 @@ before(async()=>{
     }
     for(let i=0;i<(id==='long'?18:1);i++) {
       append('q'+i,'user','Prompt '+i);
-      append('a'+i,'assistant','{@body originalProgram}',metadata(scenarios[id]));
+      const meta=metadata(scenarios[id]);
+      if (id==='visuals') meta.model_dil_v2.appData.opGenui.componentResults.tea={
+        componentName:'AsyncImage',status:'resolved',state:{frame_max_width:'112px',frame_aspect_ratio:'3:4',
+          image_fit:'contain',images:[{content_url:'https://images.openai.com/static-rsc-4/tea',alt:'Tea bottle'}]}};
+      append('a'+i,'assistant','{@body originalProgram}',meta);
     }
     if (id==='controls') {
       for (let i=1;i<=4;i++) {
@@ -74,6 +90,9 @@ before(async()=>{
     }
     store.saveGraph({...plan,graph:{id,title:id,mapping,current_node:last}});
   }
+  const [id]=store.pendingImages(plan);
+  const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  await store.cacheImage({...plan,id},async()=>new Response(pixel));
   path=base+'/view/'+plan.scope+'/';
   browser=await chromium.launch(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{channel:'chrome'});
 });
@@ -315,6 +334,42 @@ test('scrolling over a tall artifact moves the transcript on desktop and mobile'
     await page.waitForFunction(top=>document.querySelector('#detail-scroll').scrollTop>top,before);
     assert.equal(await stage.evaluate(el=>el.scrollTop),0);
   }
+});
+
+test('offline artifacts show cached images, aligned glyphs, proportional fills and legend dots',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'artifact-visuals-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const zip=unzipSync(new Uint8Array(await (await fetch(path.replace('/view/','/export/')+'visuals')).arrayBuffer()));
+  assert.equal(Object.keys(zip).filter(k=>k.startsWith('attachments/image-')).length,1);
+  const file=join(dir,'tree.html');
+  writeFileSync(file,zip['tree.html']);
+  const {page,requests}=await open(t,pathToFileURL(file).href,1800);
+  const photo=page.getByAltText('Tea bottle');
+  await photo.waitFor();
+  await photo.evaluate(img=>img.decode());
+  const rect=await photo.boundingBox();
+  assert.equal(rect.width,112);
+  assert.ok(Math.abs(rect.width/rect.height-.75)<.01);
+  assert.equal(await photo.evaluate(img=>getComputedStyle(img).objectFit),'contain');
+  const icons=await page.locator('.dil-icon svg').evaluateAll(nodes=>nodes.map(svg=>{
+    const rect=svg.getBoundingClientRect(), label=svg.parentElement.nextElementSibling;
+    return {shape:svg.innerHTML,width:rect.width,color:getComputedStyle(svg).color,
+      left:rect.left, label:label?.getBoundingClientRect().left};
+  }));
+  assert.equal(new Set(icons.map(i=>i.shape)).size,9);
+  assert.ok(icons.slice(1,4).every(i=>i.width>icons[0].width && icons[0].width>16));
+  assert.ok(icons.slice(4,8).every(i=>i.left===i.label && i.color!==icons[8].color));
+  assert.equal(await page.locator('.dil-title').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)/parseFloat(getComputedStyle(el.parentNode).fontSize)),1.5);
+  const bars=await page.locator('.dil-bg-surface-tertiary').evaluateAll(tracks=>tracks.map(track=>{
+    const fill=track.firstElementChild;
+    return [Math.round(fill.offsetWidth/track.offsetWidth*100),fill.offsetHeight,getComputedStyle(fill).backgroundColor,
+      getComputedStyle(track).backgroundColor!=='rgba(0, 0, 0, 0)'];
+  }));
+  const blue='rgb(100, 139, 198)', gold='rgb(213, 155, 84)';
+  assert.deepEqual(bars,[[100,10,blue,true],[65,10,blue,true],[30,10,blue,true],[100,28,gold,true],[90,28,blue,true]]);
+  const dots=await page.locator('.dil-radius-full').evaluateAll(nodes=>nodes.map(n=>[n.offsetWidth,n.offsetHeight,getComputedStyle(n).backgroundColor]));
+  assert.deepEqual(dots,[[10,10,gold],[10,10,blue]]);
+  assert.deepEqual(requests,[]);
 });
 
 test('offline ZIP reader lazily caps workers and retains state across scrolling and redraw',async t=>{

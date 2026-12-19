@@ -81,7 +81,7 @@ const controls = {
     const input = el('input');
     input.type = 'checkbox';
     const box = el('span', 'dil-checkbox-box');
-    box.innerHTML = iconSvg('check', 12);
+    box.append(iconSvg('check', 12));
     const body = el('span', 'dil-checkbox-body');
     const fallbackLabel = el('span');
     wrap.append(input, box, body);
@@ -117,7 +117,7 @@ const controls = {
     const wrap = el('div', 'dil-select');
     const node = el('select');
     const chevron = el('span', 'dil-select-chevron');
-    chevron.innerHTML = iconSvg('chevron-down', 14);
+    chevron.append(iconSvg('chevron-down', 14));
     wrap.append(node, chevron);
     let sig = null;
     let options = [];

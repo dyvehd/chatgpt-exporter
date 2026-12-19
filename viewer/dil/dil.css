@@ -99,9 +99,9 @@
 .dil-title-xs { font-size: var(--dil-sm); }
 .dil-title-sm { font-size: var(--size); }
 .dil-title-md { font-size: var(--dil-lg); }
-.dil-title-lg { font-size: calc(var(--size) * 1.33); }
-.dil-title-xl { font-size: calc(var(--size) * 1.87); letter-spacing: -0.02em; }
-.dil-title-2xl { font-size: calc(var(--size) * 2.27); letter-spacing: -0.025em; }
+.dil-title-lg { font-size: calc(var(--size) * 1.25); }
+.dil-title-xl { font-size: calc(var(--size) * 1.375); letter-spacing: -0.02em; }
+.dil-title-2xl { font-size: calc(var(--size) * 1.5); letter-spacing: -0.025em; }
 
 .dil-size-xs { font-size: var(--dil-xs); }
 .dil-size-sm { font-size: var(--dil-sm); }
@@ -150,6 +150,7 @@
 .dil-bg-surface { background: var(--dil-surface-2); }
 .dil-bg-raised { background: var(--dil-surface); box-shadow: var(--dil-shadow); }
 .dil-bg-sunken, .dil-bg-surface-secondary { background: var(--dil-sunken); }
+.dil-bg-surface-tertiary { background: var(--dil-border); }
 
 .dil-align-center { align-items: center; }
 .dil-align-start { align-items: flex-start; }
@@ -185,7 +186,7 @@
 
 /* -- chrome ---------------------------------------------------------------- */
 
-.dil-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--dil-text-secondary); flex: 0 0 auto; }
+.dil-icon { display: inline-flex; width: fit-content; align-items: center; justify-content: center; flex: 0 0 auto; }
 .dil-icon.dil-inline { vertical-align: -0.15em; margin-right: 4px; }
 
 .dil-badge {
@@ -566,9 +567,10 @@
   vertical-align: 0.05em; cursor: help;
 }
 .dil-host-cite > span {overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
-.dil-host-image {margin: 0;}
+.dil-host-image {margin: 0; min-width: 0; max-width: 100%;}
+.dil-row > .dil-host-image {flex: none; max-width: 45%;}
 .dil-host-image-row {display: flex; flex-wrap: wrap; gap: 10px;}
-.dil-host-image img {display: block; height: auto; border-radius: 12px; border: 1px solid var(--dil-border);}
+.dil-host-image img {display: block; height: auto; background: var(--dil-hover); border-radius: 12px; border: 1px solid var(--dil-border);}
 .dil-image-missing {
   display: inline-flex; padding: 10px 12px; border: 1px dashed var(--dil-border);
   border-radius: 10px; color: var(--dil-text-tertiary); font-size: var(--dil-xs);

@@ -15,7 +15,8 @@ export function project(tree) {
       if (!byRef.has(key)) byRef.set(key,new Set());
       byRef.get(key).add(id);
     }
-    return [id,{ name:a.originalNames[0]||id, type:a.mimeType, available:a.availability==='included' }];
+    return [id,{ name:a.originalNames[0]||id, type:a.mimeType, available:a.availability==='included',
+      imageSource:id.startsWith('image-') ? a.pointers[0] : undefined }];
   }));
   const routeByChat = new Map();
   const addMark = (id,mark) => {

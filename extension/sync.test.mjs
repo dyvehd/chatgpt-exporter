@@ -27,9 +27,27 @@ function fixture(t,{files=[],download,clock=Date.now}={}){
     if(req.kind==='conversation')return {graph:{...make(data.find(x=>x.id===req.id)),coverage:'conversation'}};
     throw Error('unexpected request');
   }
-  const post=(path,payload)=>({catalog:s.catalog,graph:s.saveGraph,failures:s.recordFailures,asset:s.saveAsset})[path](payload);
+  const post=(path,payload)=>({catalog:s.catalog,graph:s.saveGraph,failures:s.recordFailures,asset:s.saveAsset,images:s.pendingImages})[path](payload);
   return {data,s,calls,run:opts=>syncAccount({provider,post,...opts}),move:()=>{move=true;},fail:()=>{fail=true;}};
 }
+
+test('attachment opt-out defers resolved images until a sync with no changed graphs',async t=>{
+  const s=createStore(':memory:');t.after(()=>s.close());
+  const plan=s.catalog({identity,items:[]});
+  const image={componentName:'AsyncImageGroup',status:'resolved',state:{images:[{content_url:'https://images.openai.com/static-rsc-4/a'}]}};
+  s.saveGraph({...plan,graph:{id:'saved',current_node:'a',mapping:{a:{parent:null,children:[],message:{
+    author:{role:'assistant'},content:{parts:['Image']},metadata:{model_dil_v2:{appData:{opGenui:{componentResults:{image}}}}}
+  }}}}});
+  const provider=async({kind})=>kind==='identity'?{identity}:{items:[],count:0};
+  const post=(path,input)=>({catalog:s.catalog,failures:s.recordFailures,images:s.pendingImages,
+    image:batch=>s.cacheImage(batch,async()=>new Response(null,{status:404}))})[path](input);
+  await syncAccount({provider,post,attachments:false});
+  assert.equal(s.scopes()[0].checked,0);
+  const result=await syncAccount({provider,post});
+  assert.equal(result.verified,0);
+  assert.equal(result.unavailable,1);
+  assert.equal(s.chats(plan.scope)[0].fileIssues[0].status,404);
+});
 
 test('overlapping catalog pages verify each chat once; later only changed graphs are downloaded',async t=>{
   const h=fixture(t);

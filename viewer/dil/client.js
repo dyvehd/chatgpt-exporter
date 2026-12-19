@@ -45,7 +45,7 @@ document.addEventListener('visibilitychange', () => document.hidden ? pause() : 
 
 // Keep the last DOM snapshot while suspended so scrolling doesn't change the
 // height of the transcript. Only live previews own a frame and worker.
-export function createDilPreview({container, artifact, message, onError, onAction}) {
+export function createDilPreview({container, artifact, message, onError, onAction, imageUrl}) {
   frameHTML ??= JSON.parse(document.getElementById('dil-frame').textContent);
   const root = document.createElement('div');
   root.className = 'dil-root';
@@ -89,7 +89,7 @@ export function createDilPreview({container, artifact, message, onError, onActio
     if (data.kind !== 'snapshot') return fail(data.error || 'Invalid preview');
     try {
       if (view) view.update(data.tree);
-      else view = mount(root, data.tree, {appData:artifact.appData, onEvent});
+      else view = mount(root, data.tree, {appData:artifact.appData, onEvent, imageUrl});
       states.set(message, data.state);
       if (approvals.delete(data.ticket) && data.action && enabled) onAction(data.action);
       if (data.ticket === ticket) {
