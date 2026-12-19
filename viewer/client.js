@@ -465,20 +465,31 @@ function build(groups) {
   options.branches=groups.some(g=>g.route!==groups[0].route);
   return markdown(data,groups,options);
 }
-const workerUrl=URL.createObjectURL(new Blob([$('tokenizer').textContent],{type:'text/javascript'}));
-const worker=new Worker(workerUrl);
-URL.revokeObjectURL(workerUrl);
-let job=0, timer, copyText;
+function tokenWorker() {
+  const embedded=$('tokenizer');
+  if (!embedded) return new Worker('/tokenizer.js');
+  const url=URL.createObjectURL(new Blob([embedded.textContent],{type:'text/javascript'}));
+  const worker=new Worker(url);
+  URL.revokeObjectURL(url);
+  return worker;
+}
+let job=0, timer, copyText, worker;
 function count(text) {
   const id=++job;
   clearTimeout(timer);
   const output=$('output').open?$('export-count'):$('total');
   output.textContent='Counting…';
-  worker.onmessage=event=>{
-    if (event.data.id===id) output.textContent=event.data.count.toLocaleString()+' tokens';
-  };
-  worker.onerror=()=>output.textContent='Token count unavailable';
-  timer=setTimeout(()=>worker.postMessage({id,text}),80);
+  timer=setTimeout(()=>{
+    worker ??= tokenWorker();
+    worker.onmessage=event=>{
+      if (event.data.id===id) output.textContent=event.data.count.toLocaleString()+' tokens';
+    };
+    worker.onerror=()=>{
+      worker=null;
+      output.textContent='Token count unavailable';
+    };
+    worker.postMessage({id,text});
+  },80);
 }
 function updateCounts() {
   if (!searchBox.value.trim()) $('counts').textContent=`${ordered.length} turns · ${data.routes.length} paths`;

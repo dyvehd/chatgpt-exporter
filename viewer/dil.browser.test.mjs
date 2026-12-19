@@ -181,6 +181,17 @@ test('host actions need approval, disabled pressables cannot fire and changed li
   assert.equal(await opened.evaluate(()=>window.opener),null);
 });
 
+test('a failed tokenizer download does not block the hosted turn or its preview',async t=>{
+  const {page}=await open(t,'about:blank');
+  await page.context().route('**/tokenizer.js',route=>route.abort());
+  const response=await page.goto(path+'controls');
+  assert.equal(response.headers()['content-encoding'],'gzip');
+  await page.getByText('Token count unavailable',{exact:true}).waitFor();
+  await button(page,'Count 4/0').click();
+  await button(page,'Count 5/1').waitFor();
+  assert.equal(await page.locator('#tree-title').textContent(),'controls');
+});
+
 test('source, fallback, readable search, clipboard, Markdown and lifecycle restoration agree',async t=>{
   const {page}=await open(t,path+'controls');
   await page.context().grantPermissions(['clipboard-read','clipboard-write']);
@@ -491,6 +502,7 @@ test('offline ZIP reader lazily caps workers and retains state across scrolling 
   writeFileSync(file,unzipSync(new Uint8Array(bytes))['tree.html']);
   const {page}=await open(t,pathToFileURL(file).href,2400);
   await page.click('#path-mode');
+  await page.waitForFunction(()=>document.getElementById('total').textContent.endsWith(' tokens'));
   await page.waitForFunction(()=>document.querySelectorAll('[data-dil-ready]').length>3);
   assert.equal(await page.locator('iframe').count(),3);
   const first=page.locator('[data-message-id="a0"]'),last=page.locator('[data-message-id="a17"]');

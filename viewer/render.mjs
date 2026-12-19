@@ -18,6 +18,9 @@ const bundle = name => buildSync({
 }).outputFiles[0].text.replace(/<\/script/gi,'<\\/script');
 let script, tokenizer, mermaid, iconData;
 const payload=data=>JSON.stringify(data).replace(/</g,'\\u003c');
+export function tokenizerScript() {
+  return tokenizer ??= bundle('./tokens.js');
+}
 export function renderHTML(tree, asset, scope) {
   const view=project(tree);
   const blocks=[];
@@ -27,7 +30,6 @@ export function renderHTML(tree, asset, scope) {
     blocks.push('<script type="application/octet-stream" id="asset-'+id+'">'+Buffer.from(row.bytes).toString('base64')+'</script>');
   }
   script ??= bundle('./client.js');
-  tokenizer ??= bundle('./tokens.js');
   const json=payload(view);
   if (/(?:```|~~~)\s*mermaid\b/i.test(json)) {
     mermaid ??= readFileSync(new URL(import.meta.resolve('mermaid/dist/mermaid.min.js')),'utf8').replace(/<\/script/gi,'<\\/script');
@@ -39,9 +41,12 @@ export function renderHTML(tree, asset, scope) {
     blocks.push('<script type="application/json" id="dil-icons">'+iconData+'</script>');
   }
   const frame=artifacts?'<script type="application/json" id="dil-frame">'+payload(buildDilFrame())+'</script>':'';
+  // Standalone exports need the dictionary inline. Hosted readers load it in
+  // a separate worker request so it never blocks the first turn.
+  const dictionary=scope?'':'<script type="text/plain" id="tokenizer">'+tokenizerScript()+'</script>';
   const inline='<script type="application/json" id="turn-data">'+json+'</script>'+frame+blocks.join('')+
-    '<script type="text/plain" id="tokenizer">'+tokenizer+'</script><script>'+script+'\n</script>';
-  const csp="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'"+
+    dictionary+'<script>'+script+'</script>';
+  const csp="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:"+(scope?" 'self'":'')+"; base-uri 'none'; form-action 'none'"+
     (artifacts?"; frame-src 'self'":'');
   const library = scope ? `<a href="/?scope=${encodeURIComponent(scope)}&amp;chat=${encodeURIComponent(tree.rootConversationId)}">← Library</a>` : '';
   return template.replace('<!--CSP-->',csp).replace('<!--LIBRARY-->',library)

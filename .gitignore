@@ -9,6 +9,11 @@ tmp/
 *.db
 *.db-*
 pairing-code
+lan-password
+lan-key.pem
+lan-cert.pem
+tailscale-key.pem
+tailscale-cert.pem
 
 # Personal exports
 *-tree.html

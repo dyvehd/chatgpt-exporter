@@ -44,10 +44,52 @@ Open a message result to jump to the matching turn, including alternate replies.
 - **Make a Markdown excerpt.** Check two turns, or Shift-click to select a range. Choose **Export… → Picked turns**, adjust **Markdown format**, then copy the preview or download the `.md` file. The token estimate uses `o200k_base`, not ChatGPT's billing calculation.
 - **Keep an offline copy.** Click **ZIP** beside a chat in the library. Extract the archive and open `tree.html` in a browser with JavaScript enabled. `tree.json` contains the saved graph, and `attachments/` contains available files. Start from the parent chat to include its saved descendant chats.
 
+## Read on another device over Wi-Fi
+
+Optional: enable a separate HTTPS listener on one private IPv4 address. It accepts only devices on that interface's subnet. Anyone with the reader password on that subnet can **read and export every synced account**, but cannot sync. Keep the extension pointed at `127.0.0.1`.
+
+Stop the manager. Set `LAN_HOST` to this computer's Wi-Fi address, then create a self-signed certificate with OpenSSL and restart:
+
+```sh
+export LAN_HOST=192.168.1.42
+dir="${CHATGPT_MANAGER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/chatgpt-tree-manager}"
+(umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj "/CN=$LAN_HOST" -addext "subjectAltName=IP:$LAN_HOST" \
+  -keyout "$dir/lan-key.pem" -out "$dir/lan-cert.pem")
+npm start
+```
+
+Allow TCP port 4520 only from your trusted subnet in the host firewall. Don't forward it on your router. Open the printed HTTPS address on the other device. **Verify the certificate's SHA-256 fingerprint against the terminal before entering credentials** or use a certificate trusted by that device. Sign in as `reader` with the contents of `lan-password` in the data directory, not the extension pairing code.
+
+Reuse the certificate until it expires or your IP changes. To rotate the password, remove `lan-password` and restart. To stop sharing, restart without `LAN_HOST` and remove the firewall rule.
+
+## Read over Tailscale instead
+
+On Linux with `tailscale0`, you can limit the HTTPS reader to this computer and one other Tailscale device. Connect both devices to the same tailnet. No Wi-Fi firewall opening, Tailscale Serve, or public Funnel is needed. Stop the manager and remove any previous Wi-Fi firewall exception.
+
+Generate a certificate once for the host's Tailscale IP:
+
+```sh
+ip=$(tailscale ip -4)
+dir="${CHATGPT_MANAGER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/chatgpt-tree-manager}"
+(umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj "/CN=$ip" -addext "subjectAltName=IP:$ip" -addext "basicConstraints=critical,CA:FALSE" \
+  -keyout "$dir/tailscale-key.pem" -out "$dir/tailscale-cert.pem")
+```
+
+Use `tailscale status` to find the **other device's** IPv4 address. Replace the example address below and start the manager:
+
+```sh
+unset LAN_HOST
+TAILSCALE_PEER=100.64.1.2 npm start
+```
+
+Open the printed HTTPS URL on that device. Verify the certificate fingerprint and use `reader` and the `lan-password` file as above. The reader can browse and export all accounts. Sync stays on localhost. Restart without `TAILSCALE_PEER` to stop sharing.
+
 ## Privacy and limits
 
 - The extension uses your existing ChatGPT session. The access token stays in the ChatGPT tab. Chrome stores the manager address and pairing code locally. Treat the code as a secret.
-- The manager listens on `127.0.0.1:4520`. Pairing protects sync requests, **not local reading**. Use a trusted machine and don't expose the port through a proxy or tunnel. Set `PORT` to change the port and update the extension's manager address to match.
+- By default the manager listens only on `127.0.0.1:4520`. Pairing protects sync requests, **not local reading**. Use a trusted machine and don't expose the loopback listener through a proxy or tunnel. Set `PORT` to change the port for both listeners and update the extension's manager address to match.
 - The database and pairing code default to `$XDG_DATA_HOME/chatgpt-tree-manager` or `~/.local/share/chatgpt-tree-manager`. Set `CHATGPT_MANAGER_DIR` to choose another directory. Keep it outside the repository. Stop the manager before copying the directory for backup.
 - Local data and exports are not encrypted by the app. A ZIP can include alternate branches, raw records, and files you don't see in the current reply. Review it before sharing. Chats missing from a later catalog retain their last saved copy.
 - This is an unofficial tool that uses ChatGPT's web endpoints. They can change or omit records. Only branches exposed in the saved data can be reconstructed. File retrieval is limited to 16 MiB per file. Check **File issues** for unavailable files. Interactive artifact previews use a sandbox and may fall back to readable text.
