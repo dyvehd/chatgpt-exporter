@@ -2,6 +2,7 @@
   "name": "chatgpt-tree-manager",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.13"
